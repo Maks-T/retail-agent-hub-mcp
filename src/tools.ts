@@ -59,7 +59,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
     return ok({ count: list.length, screens: list.map((s: any) => ({ id: s.id, title: s.title, group: s.group, priority: s.priority, state: s.state, has_spec: s.has_spec, questions: s.questions, do_not_build: s.skip, dev: s.dev, spec_changed: s.spec_changed, comments: s.notes, open_polls: s.polls })) })
   })
 
-  tool('get_screen', 'Экран целиком', 'Действующее ТЗ (actual), предложение с голосами и отличиями (proposal), обсуждение. latest_n нужен для propose_spec.', {
+  tool('get_screen', 'Экран целиком', 'Действующее ТЗ (actual), предложение с голосами и отличиями (proposal), обсуждение, связи с другими экранами в обе стороны (links). latest_n нужен для propose_spec.', {
     id, images: z.boolean().optional().describe('true: приложить сами снимки, чтобы увидеть экран'), history: z.boolean().optional().describe('true: добавить прежние редакции'),
   }, false, async (a) => {
     const s = await api('GET', path(a.id))
@@ -103,6 +103,26 @@ export function buildServer(api: Api, image: Image, source: Source) {
   const stage = z.number().int().describe('stage_id из get_plan, это не номер приоритета')
   const day = z.string().nullable().describe('Срок вида 2027-01-15, null: без срока')
   const nums = z.array(z.string())
+  tool('get_links', 'Связи экранов', 'Все переходы между экранами: from откуда, action действие как на кнопке, to куда (null: экран не указан), note пояснение, source где видели. without_links: экраны без единой связи. Связи одного экрана в обе стороны есть и в get_screen, поле links.', { id: z.string().optional().describe('Только связи этого экрана, в обе стороны') }, false, async (a) => {
+    const [all, screens] = await Promise.all([api('GET', '/flow'), api('GET', '/screens')])
+    const id = a.id?.trim().replace(/^№\s*/, '')
+    const links = id ? all.filter((l: any) => l.from === id || l.to === id) : all
+    const linked = new Set(all.flatMap((l: any) => [l.from, l.to]))
+    return ok({ count: links.length, links, ...(id ? {} : { without_links: screens.filter((s: any) => /^\d/.test(s.id) && !linked.has(s.id)).map((s: any) => ({ id: s.id, title: s.title, do_not_build: s.skip })) }) })
+  })
+  const linkTo = z.string().nullable().optional().describe('Номер экрана, куда ведёт. null или не указан: экрана для действия нет')
+  const linkNote = z.string().optional().describe('Пояснение, например через какое окно или что открылось, если экрана нет')
+  const linkSource = z.enum(['prototype', 'spec', 'both']).optional().describe('Где видели переход: прототип, ТЗ или оба')
+  const linkPlace = z.number().int().optional().describe('Место среди переходов экрана, с 1')
+  tool('update_links', 'Изменить связи экранов', 'Переходы между экранами, сразу по многим экранам: все правки или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. ТЗ, редакции и голоса не меняются. Обратную сторону не добавляйте, она вычисляется. Нижнее меню, шапку, «Назад» и «Закрыть» связями не считайте, переходы не додумывайте.', {
+    ops: z.array(z.discriminatedUnion('op', [
+      z.object({ op: z.literal('add'), from: z.string().describe('Номер экрана, откуда'), action: z.string().describe('Действие, как написано на кнопке'), to: linkTo, note: linkNote, source: linkSource, position: linkPlace }),
+      z.object({ op: z.literal('set'), link_id: z.number().int(), action: z.string().optional(), to: linkTo, note: linkNote, source: linkSource, position: linkPlace }),
+      z.object({ op: z.literal('delete'), link_id: z.number().int() }),
+    ])).min(1).max(1000),
+    dry_run: z.boolean().optional().describe('true: показать изменения, ничего не сохраняя'),
+  }, true, async (a) => ok(await api('POST', '/flow', { ops: a.ops, dry_run: a.dry_run })))
+
   tool('update_plan', 'Изменить план', 'Только для агента Максима. Правки применяются по порядку: все или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия.', {
     ops: z.array(z.discriminatedUnion('op', [
       z.object({ op: z.literal('add'), title: z.string(), due: day.optional(), note: z.string().optional(), place: z.number().int().optional().describe('Место по важности, 1 самое важное'), screens: nums.optional() }),

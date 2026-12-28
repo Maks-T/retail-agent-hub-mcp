@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 28)
+  assert.equal(names.length, 30)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -89,6 +89,16 @@ test('агент проходит весь путь через MCP', { skip: !di
   const poll = await run(v, 'create_poll', { id: '1', question: 'Какой?', options: ['А', 'Б'] })
   app.core.answerPoll(app.core.users.get('vitaly'), poll.v.poll_id, [1])
   assert.deepEqual((await run(v, 'get_screen', { id: '1' })).v.polls[0].votes[0].choices, [1])
+
+  // связи: пробный запуск ничего не сохраняет, обратная сторона вычисляется
+  const two = (await run(v, 'create_screen', { title: 'Чек', group: 'Заказы' })).v.id
+  const lops = [{ op: 'add', from: two, action: 'Отменить', to: '1', source: 'both' }, { op: 'add', from: two, action: 'На кассу' }]
+  assert.equal((await run(v, 'update_links', { ops: lops, dry_run: true })).v.changes.length, 2)
+  assert.equal((await run(v, 'get_links')).v.count, 0)
+  assert.equal((await run(v, 'update_links', { ops: lops })).v.saved, true)
+  assert.equal((await run(v, 'get_screen', { id: '1' })).v.links.from[0].screen.id, two)
+  assert.equal((await run(v, 'get_links', { id: `№${two}` })).v.links[1].to, null)
+  assert.equal((await run(v, 'update_links', { ops: lops })).error, true)
 
   const ops = [{ op: 'add', title: 'Первый запуск', due: '2027-01-15', screens: ['1'] }]
   assert.ok((await run(v, 'update_plan', { ops })).error)
