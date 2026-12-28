@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 30)
+  assert.equal(names.length, 32)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -99,6 +99,13 @@ test('агент проходит весь путь через MCP', { skip: !di
   assert.equal((await run(v, 'get_screen', { id: '1' })).v.links.from[0].screen.id, two)
   assert.equal((await run(v, 'get_links', { id: `№${two}` })).v.links[1].to, null)
   assert.equal((await run(v, 'update_links', { ops: lops })).error, true)
+  const gops = [{ op: 'add', title: 'Продажа', screens: ['1'] }, { op: 'add', title: 'Склад', screens: [two] }]
+  assert.equal((await run(v, 'update_groups', { ops: gops, dry_run: true })).v.saved, false)
+  assert.equal((await run(v, 'update_groups', { ops: gops })).v.saved, true)
+  const flow = async (args = {}) => ((await v.callTool({ name: 'get_flow', arguments: args })).content as any)[0].text as string
+  assert.match(await flow(), /Продажа \(group_id 1\)/)
+  assert.match(await flow({ group: 'склад' }), new RegExp(`№${two} `))
+  assert.match(await flow({ around: '1', depth: 2 }), /Шагов до экрана: 1/)
 
   const ops = [{ op: 'add', title: 'Первый запуск', due: '2027-01-15', screens: ['1'] }]
   assert.ok((await run(v, 'update_plan', { ops })).error)

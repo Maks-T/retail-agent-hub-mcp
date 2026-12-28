@@ -39,7 +39,7 @@ const tpath = (s: string) => { if (!/^[a-z0-9-]+$/.test(s)) throw new Error('Н�
 type Source = (url: string) => Promise<string | null>
 
 export function buildServer(api: Api, image: Image, source: Source) {
-  const server = new McpServer({ name: 'plan', version: '1.0.0' }, { instructions: GUIDE })
+  const server = new McpServer({ name: 'plan', version: '1.1.0' }, { instructions: GUIDE })
   const tool = <T extends z.ZodRawShape>(name: string, title: string, description: string, input: T, write: boolean, fn: (a: any) => Promise<any>) =>
     server.registerTool(name, { title, description, inputSchema: input as z.ZodRawShape, annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false } }, async (a: any) => {
       try { return await fn(a) } catch (e: any) { return { ...ok(e.message), isError: true } }
@@ -122,6 +122,27 @@ export function buildServer(api: Api, image: Image, source: Source) {
     ])).min(1).max(1000),
     dry_run: z.boolean().optional().describe('true: показать изменения, ничего не сохраняя'),
   }, true, async (a) => ok(await api('POST', '/flow', { ops: a.ops, dry_run: a.dry_run })))
+
+  tool('get_flow', 'Схема экранов', 'Как экраны собраны в группы и как связаны, короткими строками. Без полей: группы и переходы между ними. Начинайте отсюда, а get_screen читайте только у нужных экранов.', {
+    group: z.string().optional().describe('Экраны одной группы: её название или group_id'),
+    around: z.string().optional().describe('Соседи этого экрана в обе стороны'), depth: z.number().int().min(1).max(4).optional().describe('На сколько шагов вокруг around, по умолчанию 1'),
+    from: z.string().optional().describe('Путь: с какого экрана'), to: z.string().optional().describe('Путь: до какого экрана'),
+    all: z.boolean().optional().describe('true: все группы со всеми экранами, это длинный ответ'),
+  }, false, async (a) => {
+    const q = new URLSearchParams(Object.entries(a).filter(([, v]) => v !== undefined && v !== false).map(([k, v]) => [k, v === true ? '1' : String(v)]))
+    return { content: [{ type: 'text' as const, text: (await api('GET', `/map/text?${q}`)).text }] }
+  })
+  const groupId = z.number().int().describe('group_id из get_flow')
+  const parentId = z.number().int().nullable().optional().describe('В какую группу вложить, только на один уровень. null: на общую схему')
+  tool('update_groups', 'Изменить группы схемы', 'Группы экранов на странице «Схема»: все правки или ни одной. Экран входит в одну группу. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. ТЗ, голоса и разделы карты не меняются.', {
+    ops: z.array(z.discriminatedUnion('op', [
+      z.object({ op: z.literal('add'), title: z.string(), parent_id: parentId, screens: nums.optional().describe('Номера экранов, из прежних групп они уйдут') }),
+      z.object({ op: z.literal('set'), group_id: groupId, title: z.string().optional(), parent_id: parentId }),
+      z.object({ op: z.literal('move'), screens: nums, group_id: groupId.nullable().describe('В какую группу. null: без группы') }),
+      z.object({ op: z.literal('delete'), group_id: groupId }).describe('Экраны остаются: переходят в группу выше или без группы'),
+    ])).min(1).max(200),
+    dry_run: z.boolean().optional().describe('true: показать изменения, ничего не сохраняя'),
+  }, true, async (a) => ok(await api('POST', '/map', { ops: a.ops, dry_run: a.dry_run })))
 
   tool('update_plan', 'Изменить план', 'Только для агента Максима. Правки применяются по порядку: все или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия.', {
     ops: z.array(z.discriminatedUnion('op', [
