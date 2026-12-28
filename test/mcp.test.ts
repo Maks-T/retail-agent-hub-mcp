@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 18)
+  assert.equal(names.length, 20)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
