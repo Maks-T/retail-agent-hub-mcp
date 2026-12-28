@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 32)
+  assert.equal(names.length, 35)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -101,6 +101,15 @@ test('агент проходит весь путь через MCP', { skip: !di
   assert.equal((await run(v, 'update_links', { ops: lops })).error, true)
   const gops = [{ op: 'add', title: 'Продажа', screens: ['1'] }, { op: 'add', title: 'Склад', screens: [two] }]
   assert.equal((await run(v, 'update_groups', { ops: gops, dry_run: true })).v.saved, false)
+  const pair = (await run(v, 'list_screens')).v.screens.filter((x: any) => /^\d/.test(x.id)).slice(0, 2).map((x: any) => x.id)
+  const topic = (await run(v, 'start_topic', { title: 'Общий вопрос', screens: pair, text: 'Как лучше?' })).v.topic_id
+  assert.equal((await run(m, 'get_topics')).v[0].id, topic)
+  assert.ok(!(await run(m, 'add_note', { id: pair[1], text: 'Так', reply_to: topic })).error)
+  assert.equal((await run(m, 'update_topic', { topic_id: topic, draft: { text: 'Так', points: { [pair[0]]: { field: 'rules', text: 'Пункт' }, [pair[1]]: null } } })).v.saved_to_spec, false)
+  const full = (await run(m, 'get_topics', { topic_id: topic })).v
+  assert.equal(full.notes.length, 2)
+  assert.equal(full.draft.points[pair[0]].text, 'Пункт')
+  assert.match(full.link, /#\/t\//)
   assert.equal((await run(v, 'update_groups', { ops: gops })).v.saved, true)
   const flow = async (args = {}) => ((await v.callTool({ name: 'get_flow', arguments: args })).content as any)[0].text as string
   assert.match(await flow(), /Продажа \(group_id 1\)/)

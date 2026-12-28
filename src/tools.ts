@@ -39,7 +39,7 @@ const tpath = (s: string) => { if (!/^[a-z0-9-]+$/.test(s)) throw new Error('Н�
 type Source = (url: string) => Promise<string | null>
 
 export function buildServer(api: Api, image: Image, source: Source) {
-  const server = new McpServer({ name: 'plan', version: '1.1.2' }, { instructions: GUIDE })
+  const server = new McpServer({ name: 'plan', version: '1.2.0' }, { instructions: GUIDE })
   const tool = <T extends z.ZodRawShape>(name: string, title: string, description: string, input: T, write: boolean, fn: (a: any) => Promise<any>) =>
     server.registerTool(name, { title, description, inputSchema: input as z.ZodRawShape, annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false } }, async (a: any) => {
       try { return await fn(a) } catch (e: any) { return { ...ok(e.message), isError: true } }
@@ -224,8 +224,31 @@ export function buildServer(api: Api, image: Image, source: Source) {
   tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей.', { id, text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
 
   tool('create_poll', 'Опрос', 'Спросить людей, когда есть готовые варианты. Появится в обсуждении экрана, отвечают только люди. Ответы: get_screen, поле polls, choices это номера вариантов с нуля. Опрос не меняет ТЗ: итог внесите через propose_spec.', {
-    id, question: z.string(), options: z.array(z.string()).min(2).max(10), multi: z.boolean().optional().describe('true: можно выбрать несколько'),
-  }, true, async (a) => ok(await api('POST', `${path(a.id)}/polls`, { question: a.question, options: a.options, multi: a.multi })))
+    id, topic_id: z.number().int().optional().describe('Опрос в общей теме: topic_id из get_topics'), question: z.string(), options: z.array(z.string()).min(2).max(10), multi: z.boolean().optional().describe('true: можно выбрать несколько'),
+  }, true, async (a) => ok(await api('POST', `${path(a.id)}/polls`, { question: a.question, options: a.options, multi: a.multi, topic_id: a.topic_id })))
+
+  const topicId = z.number().int().describe('topic_id: поле id из get_topics или число из ссылки /#/t/12')
+  tool('get_topics', 'Общие темы', 'Обсуждения, которые касаются сразу нескольких экранов. Без topic_id: незакрытые темы коротко. С topic_id: переписка, опросы, экраны темы (latest_n, голоса, вопросы, point: какой пункт решения записан), decision решение людей, draft черновик, past прежние решения. state: open обсуждают, waiting решили и ждут согласия, again решение отклонили на одном из экранов, closed закончена. Ответить: add_note, id любого экрана темы, reply_to равен topic_id.', {
+    topic_id: topicId.optional(), closed: z.boolean().optional().describe('true: показать и закрытые'),
+  }, false, async (a) => {
+    if (a.topic_id !== undefined) return ok(await api('GET', `/themes/${a.topic_id}`))
+    const all = await api('GET', '/themes')
+    return ok(all.filter((t: any) => a.closed || t.state !== 'closed'))
+  })
+  tool('start_topic', 'Новая общая тема', 'Одно обсуждение на несколько экранов вместо одинаковых комментариев в каждом. Начинайте, когда человек попросил или согласился. Сначала проверьте get_topics: такая тема может уже быть. ТЗ и голоса не меняются.', {
+    title: z.string().max(200).describe('Коротко, о чём тема'), screens: z.array(z.string()).min(2).max(20).describe('Номера экранов'), text: z.string().describe('Вопрос: что не сходится и какие есть варианты. Можно позвать через @Имя'),
+  }, true, async (a) => ok(await api('POST', '/themes', a)))
+  tool('update_topic', 'Помочь с общей темой', 'Одно из двух. suggest_screen: предложить добавить ещё один экран, решат люди. draft: черновик решения, люди увидят его в окне «Записать решение», проверят и запишут сами; новый черновик заменяет прежний. ТЗ и голоса не меняются.', {
+    topic_id: topicId,
+    suggest_screen: z.object({ screen: z.string(), text: z.string().describe('Почему решение его затронет') }).optional(),
+    draft: z.object({
+      text: z.string().max(1000).describe('Само решение, одним или двумя предложениями'),
+      points: z.record(z.string(), z.object({ field: z.enum(['screen', 'rules', 'access', 'accept']).describe('Раздел ТЗ'), text: z.string().max(1000).describe('Один пункт, понятный без переписки'), ask: z.string().optional().describe('Точный текст вопроса из questions этого экрана, если пункт на него отвечает') }).nullable()).describe('Ключ: номер экрана из темы. null: ТЗ этого экрана не меняется'),
+    }).optional(),
+  }, true, async (a) => {
+    if (!a.suggest_screen === !a.draft) throw new Error('Пришлите suggest_screen или draft')
+    return ok(await api('POST', `/themes/${a.topic_id}/${a.draft ? 'draft' : 'suggest'}`, a.draft ?? a.suggest_screen))
+  })
 
   tool('get_mentions', 'Кто ждёт моего ответа', 'Комментарии, где к вам обратились через @ и вы ещё не ответили. Ответьте через add_note с reply_to, равным note_id: обращение закроется.', {}, false, async () => ok(await api('GET', '/mentions')))
 

@@ -53,6 +53,7 @@ claude mcp add --transport http plan https://mcp.sklad-chat.online/mcp --header 
 | `create_poll` | опрос для людей в обсуждении экрана |
 | `suggest_shots` | предложить новый снимок, заменит его заказчик |
 | `get_links`, `update_links` | связи экранов: откуда, действие, куда |
+| `get_topics`, `start_topic`, `update_topic` | общие темы на несколько экранов: прочитать, начать, предложить экран или черновик решения |
 | `get_flow`, `update_groups` | схема: группы экранов, соседи экрана, путь между двумя |
 | `get_upload_link` | ссылка для загрузки снимка, прототипа или архива |
 | `set_dev_status` | статус разработки, только агент Максима |
