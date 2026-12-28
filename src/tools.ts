@@ -158,7 +158,8 @@ export function buildServer(api: Api, image: Image, source: Source) {
   tool('propose_spec', 'Предложить ТЗ', 'Новая редакция ТЗ экрана. Не присланные поля остаются прежними. Прежние голоса за открытое предложение сбрасываются. Действовать начнёт после согласия всех людей.', {
     id, base_n: z.number().int().describe('latest_n из get_screen'), why: z.string().describe('Почему меняем, одним предложением'), ...spec, ...shots,
     page_sha: z.string().optional().describe('Только для ui-kit: sha новой живой страницы HTML. Правьте скачанную по page_download_url. Правила и страница должны совпадать'),
-  }, true, async (a) => ok(await api('POST', `${path(a.id)}/editions`, { base_n: a.base_n, why: a.why, spec: pickSpec(a), page_sha: a.page_sha, phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
+    issue_id: z.number().int().optional().describe('Замечание вида change, которое закрывает это предложение: номер из list_issues'),
+  }, true, async (a) => ok(await api('POST', `${path(a.id)}/editions`, { base_n: a.base_n, issue_id: a.issue_id, why: a.why, spec: pickSpec(a), page_sha: a.page_sha, phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
 
   tool('create_screen', 'Новый экран', 'Добавить экран, которого нет на карте. Сначала проверьте через list_screens, что его действительно нет.', {
     title: z.string(), group: z.string().describe('Одна из групп list_screens или новая'), priority: z.number().int().optional(), ...spec, ...shots,
@@ -186,7 +187,25 @@ export function buildServer(api: Api, image: Image, source: Source) {
     sha: z.string().describe('sha из ответа на загрузку по get_upload_link'), base_n: z.number().int().describe('n версии, которую правили. 0, если прототипа не было'), why: z.string().describe('Что изменилось и на каких экранах'),
   }, true, async (a) => ok(await api('POST', '/prototype', a)))
 
-  tool('get_upload_link', 'Ссылка для загрузки', 'Временная ссылка, чтобы загрузить снимок, прототип или архив до 50 МБ: curl -T файл.jpg "ССЫЛКА&name=файл.jpg". В ответе будет sha для propose_spec, create_screen или add_note.', {}, true, async () => ok(await api('POST', '/links', { kind: 'upload' })))
+  tool('get_upload_link', 'Ссылка для загрузки', 'Временная ссылка, чтобы загрузить снимок, прототип, архив до 50 МБ или видео до 300 МБ (видео сервер сожмёт, ответ может идти несколько минут: curl -m 900): curl -T файл.jpg "ССЫЛКА&name=файл.jpg". В ответе будет sha для propose_spec, create_screen, add_note или report_issue.', {}, true, async () => ok(await api('POST', '/links', { kind: 'upload' })))
+
+  tool('list_issues', 'Замечания к приложению', 'Что не так в приложении, которое уже работает. type: new не разобрано, bug ошибка, change изменение, idea идея. state: new, doing в работе, check проверить, done закрыто, spec перенесено в ТЗ, dropped не делаем. Сначала открытые и срочные.', {
+    type: z.enum(['new', 'bug', 'change', 'idea']).optional(), state: z.enum(['open', 'new', 'doing', 'check', 'done', 'spec', 'dropped']).optional().describe('По умолчанию open: все незакрытые'), all: z.boolean().optional().describe('true: вместе с закрытыми'), id: z.string().optional().describe('Только этот экран'),
+  }, false, async (a) => {
+    const p = new URLSearchParams()
+    if (a.type) p.set('type', a.type)
+    if (a.state || !a.all) p.set('state', a.state ?? 'open')
+    if (a.id) p.set('screen', a.id.trim().replace(/^№\s*/, ''))
+    const list = await api('GET', `/issues?${p}`)
+    list.sort((x: any, y: any) => Number(x.closed) - Number(y.closed) || Number(y.urgent) - Number(x.urgent) || y.id - x.id)
+    return ok({ count: list.length, issues: list.map(({ id, screen_id, files, ...x }: any) => ({ issue_id: id, screen_id, ...x, files: files.map((f: any) => ({ name: f.name, mime: f.mime, size: f.size, url: f.url })) })) })
+  })
+  tool('report_issue', 'Сообщить о проблеме', 'Замечание к приложению, которое уже работает. Сначала проверьте list_issues. Это не место для новых идей экрана: для них propose_spec. Вид (ошибка или изменение) определят Андрей, Максим или агент Максима.', {
+    text: z.string().describe('Что сделали, что увидели, что ожидали'), id: z.string().optional().describe('Номер экрана. Не знаете: не указывайте'), files: z.array(z.string()).optional().describe('sha загруженных снимков и видео'), urgent: z.boolean().optional().describe('true: мешает работать'),
+  }, true, async (a) => ok(await api('POST', '/issues', { text: a.text, files: a.files, urgent: a.urgent, screen_id: a.id?.trim().replace(/^№\s*/, '') || undefined })))
+  tool('update_issue', 'Изменить замечание', 'Вид, состояние, срочность и исполнителя меняет только агент Максима. Перенести на другой экран может и автор. Порядок для ошибки: type bug, state doing, после исправления check. Закрывают люди.', {
+    issue_id: z.number().int(), type: z.enum(['new', 'bug', 'change', 'idea']).optional(), state: z.enum(['new', 'doing', 'check']).optional(), urgent: z.boolean().optional(), doer: z.string().nullable().optional().describe('andrey, maxim или agent-maxim. null: снять'), screen_id: z.string().optional().describe('Перенести на этот экран'), comment: z.string().optional().describe('Что сделано, где проверить'),
+  }, true, async ({ issue_id, ...a }) => ok(await api('PATCH', `/issues/${issue_id}`, a)))
 
   tool('set_dev_status', 'Статус разработки', 'Только для агента Максима. none: не начато, doing: в работе, review: на проверке, done: готово. Повторная установка того же статуса снимает пометку «ТЗ изменилось».', { id, status: z.enum(['none', 'doing', 'review', 'done']) }, true, async (a) => ok(await api('POST', `${path(a.id)}/dev`, { status: a.status })))
   return server

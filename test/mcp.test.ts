@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 22)
+  assert.equal(names.length, 25)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -105,6 +105,17 @@ test('агент проходит весь путь через MCP', { skip: !di
   assert.equal(tb.content[1].text, '_row\tСпринт\tЧасы\n2\tС2\t8')
   assert.equal((await run(m, 'update_table', { id: 'sprints', base_n: 1, ops: [{ op: 'set', row: 2, column: 'Часы', value: 9 }] })).v.changes[0], 'С2: Часы: 8 → 9')
   assert.ok((await run(m, 'update_table', { id: 'sprints', base_n: 1, restore_n: 1 })).error)
+
+  const bug = await run(v, 'report_issue', { id: '1', text: 'Кнопка не нажимается', files: [file.sha] })
+  assert.equal(bug.error, false, String(bug.v))
+  assert.ok((await run(v, 'update_issue', { issue_id: bug.v.issue_id, type: 'bug' })).error)
+  assert.equal((await run(m, 'update_issue', { issue_id: bug.v.issue_id, type: 'bug', state: 'doing' })).v.state, 'doing')
+  assert.equal((await run(v, 'list_issues')).v.issues[0].doer, 'agent-maxim')
+  assert.equal((await run(v, 'list_issues', { state: 'done' })).v.count, 0)
+  const wish = await run(v, 'report_issue', { id: '1', text: 'Хочу иначе' })
+  await run(m, 'update_issue', { issue_id: wish.v.issue_id, type: 'change' })
+  assert.equal((await run(v, 'propose_spec', { id: '1', base_n: 2, goal: 'Иначе', why: 'замечание', issue_id: wish.v.issue_id })).error, false)
+  assert.equal((await run(v, 'list_issues', { all: true })).v.issues.find((x: any) => x.issue_id === wish.v.issue_id).state, 'spec')
 
   app.auth.revoke('agent-vitaly')
   await assert.rejects(v.listTools())
