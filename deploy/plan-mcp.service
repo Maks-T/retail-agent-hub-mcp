@@ -1,0 +1,27 @@
+[Unit]
+Description=MCP платформы ТЗ
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=plan
+Group=plan
+WorkingDirectory=/opt/plan-mcp
+Environment=HOME=/var/lib/plan NODE_NO_WARNINGS=1
+Environment=MCP_ENV=/var/lib/plan/mcp.env
+ExecStart=/usr/bin/node src/index.ts
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+MemoryMax=256M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/var/lib/plan
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

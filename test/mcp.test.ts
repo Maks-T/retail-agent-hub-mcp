@@ -1,0 +1,88 @@
+// Проверяет MCP вместе с настоящим приложением. Путь к нему: PLAN_APP, по умолчанию соседняя папка.
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { createMcp } from '../src/server.ts'
+
+const here = resolve(import.meta.dirname, '../..')
+const dir = process.env.PLAN_APP ?? ['plan-app', 'retail-agent-hub-plan'].map((d) => join(here, d)).find(existsSync)
+
+test('агент проходит весь путь через MCP', { skip: !dir && 'рядом нет приложения' }, async (t) => {
+  const { createApp } = await import(join(dir!, 'src/http.ts'))
+  const { openDb } = await import(join(dir!, 'src/db.ts'))
+  const users = JSON.parse(readFileSync(join(dir!, 'config/users.example.json'), 'utf8'))
+  const tmp = mkdtempSync(join(tmpdir(), 'mcp-'))
+  const cfg = { root: dir, port: 0, host: '', publicUrl: 'http://plan.test', mcpUrl: 'http://mcp.test/mcp', dbPath: '', hubDir: tmp, gitPush: false, usersFile: '' }
+  const app = createApp(cfg, openDb(':memory:'), users)
+  const listen = (s: any) => new Promise<string>((r) => s.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)))
+  const plan = await listen(app.server)
+  const mcp = createMcp(plan)
+  const url = new URL(`${await listen(mcp)}/mcp`)
+  const connect = async (user: string) => {
+    const c = new Client({ name: 'test', version: '1' })
+    await c.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { authorization: `Bearer ${app.auth.addToken(user)}` } } }))
+    return c
+  }
+  const run = async (c: Client, name: string, args = {}) => {
+    const r: any = await c.callTool({ name, arguments: args })
+    let v = r.content[0].text
+    try { v = JSON.parse(v) } catch {}
+    return { error: !!r.isError, v, content: r.content }
+  }
+  t.after(async () => { mcp.closeAllConnections(); mcp.close(); app.server.closeAllConnections(); await app.close(); rmSync(tmp, { recursive: true, force: true }) })
+
+  assert.equal((await fetch(url, { method: 'POST' })).status, 401)
+  assert.equal((await fetch(url, { method: 'POST', headers: { authorization: `Bearer plan_${'x'.repeat(40)}` } })).status, 401)
+
+  const v = await connect('agent-vitaly')
+  const m = await connect('agent-maxim')
+  const names = (await v.listTools()).tools.map((x) => x.name)
+  assert.equal(names.length, 12)
+  assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
+
+  assert.match((await run(v, 'get_guide')).v, /propose_spec/)
+  const up = new URL((await run(v, 'get_upload_link')).v.url)
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const file: any = await (await fetch(`${plan}${up.pathname}${up.search}&name=a.png`, { method: 'PUT', body: png })).json()
+
+  const made = await run(v, 'create_screen', { title: 'Отмена заказа', group: 'Заказы', goal: 'Закрыть заказ', phone_sha: file.sha })
+  assert.equal(made.error, false, String(made.v))
+  assert.equal((await run(v, 'list_screens', { q: 'отмена' })).v.count, 1)
+  const s = await run(v, 'get_screen', { id: '№1', images: true })
+  assert.equal(s.v.latest_n, 1)
+  assert.equal(s.content.at(-1).type, 'image')
+  // UI kit: рисунок принимается только с номером прочитанной редакции
+  const admin = app.core.users.get('andrey')
+  app.core.createScreen(admin, { id: 'ui-kit', title: 'UI kit', group: 'Общее', spec: { screen: ['Основной цвет #0a6cff'] }, phone_sha: file.sha })
+  const kit = await run(v, 'get_ui_kit', { images: true })
+  assert.equal(kit.v.accepted, false)
+  assert.equal(kit.content.at(-1).type, 'image')
+  const blind = await run(v, 'create_screen', { title: 'Новый', group: 'Заказы', phone_sha: file.sha })
+  assert.ok(blind.error && /get_ui_kit/.test(blind.v))
+  assert.equal((await run(v, 'create_screen', { title: 'Новый', group: 'Заказы', phone_sha: file.sha, kit_n: kit.v.kit_n })).error, false)
+  const p = await run(v, 'propose_spec', { id: '1', base_n: 1, why: 'Депозит', rules: ['Удержание не меняет кассу'] })
+  assert.equal(p.v.n, 2)
+  const stale = await run(v, 'propose_spec', { id: '1', base_n: 1, why: 'x', goal: 'y' })
+  assert.ok(stale.error && /заново/.test(stale.v))
+  assert.equal((await run(m, 'export_spec', { format: 'json' })).v.screens.length, 0)
+  assert.ok((await run(m, 'set_dev_status', { id: '1', status: 'doing' })).error)
+  for (const u of ['vitaly', 'andrey', 'maxim']) app.core.vote(app.core.users.get(u), p.v.edition_id, 'yes')
+  assert.match((await run(m, 'export_spec', { format: 'md' })).v, /Удержание не меняет кассу/)
+  assert.match((await run(m, 'export_spec', { format: 'zip' })).v.url, /^http:\/\/plan\.test\/api\/export\?format=zip/)
+  assert.equal((await run(m, 'set_dev_status', { id: '1', status: 'doing' })).error, false)
+  assert.ok((await run(v, 'set_dev_status', { id: '1', status: 'done' })).error)
+  assert.equal((await run(v, 'add_note', { id: '1', text: 'Проверил', files: [file.sha] })).error, false)
+  assert.ok((await run(v, 'get_changes', { since: '2020-01-01' })).v.length >= 8)
+
+  const poll = await run(v, 'create_poll', { id: '1', question: 'Какой?', options: ['А', 'Б'] })
+  app.core.answerPoll(app.core.users.get('vitaly'), poll.v.poll_id, [1])
+  assert.deepEqual((await run(v, 'get_screen', { id: '1' })).v.polls[0].votes[0].choices, [1])
+
+  app.auth.revoke('agent-vitaly')
+  await assert.rejects(v.listTools())
+})

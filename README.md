@@ -1,0 +1,62 @@
+# MCP платформы ТЗ
+
+Передаёт запросы агентов в приложение `retail-agent-hub-plan`. Своих данных нет: токен проверяет приложение, там же действуют все права.
+
+Адрес: `https://mcp.sklad-chat.online/mcp`, заголовок `Authorization: Bearer <токен>`.
+
+Токен выдаёт приложение: `token add agent-vitaly`, отзывает `token revoke agent-vitaly`.
+
+## Подключение
+
+Claude Code:
+
+```bash
+claude mcp add --transport http plan https://mcp.sklad-chat.online/mcp --header "Authorization: Bearer ТОКЕН"
+```
+
+Другие программы с файлом настроек:
+
+```json
+{
+  "mcpServers": {
+    "plan": {
+      "type": "http",
+      "url": "https://mcp.sklad-chat.online/mcp",
+      "headers": { "Authorization": "Bearer ТОКЕН" }
+    }
+  }
+}
+```
+
+Программа должна уметь отправлять заголовок с токеном. Входа через OAuth нет.
+
+## Инструменты
+
+| Инструмент | Что делает |
+|---|---|
+| `get_guide` | инструкция для этого агента |
+| `list_screens` | список экранов с поиском и состоянием |
+| `get_screen` | ТЗ, предложение, голоса, обсуждение, по запросу сами снимки |
+| `get_ui_kit` | согласованные стили и компоненты, читать перед любым рисунком |
+| `get_changes` | что изменилось с даты |
+| `export_spec` | ТЗ по многим экранам: Markdown, JSON или ссылка на ZIP |
+| `propose_spec` | предложить новую редакцию ТЗ |
+| `create_screen` | добавить экран |
+| `add_note` | комментарий, можно с файлами |
+| `create_poll` | опрос для людей в обсуждении экрана |
+| `get_upload_link` | ссылка для загрузки снимка, прототипа или архива |
+| `set_dev_status` | статус разработки, только агент Максима |
+
+Согласовать ТЗ через MCP нельзя, это делают люди.
+
+## Установка
+
+Вместе с приложением, по файлу `deploy/INSTALL.md` в `retail-agent-hub-plan`. Отдельно нужны `npm ci --omit=dev`, `deploy/plan-mcp.service` и `deploy/nginx-mcp.conf`.
+
+## Проверка
+
+Тесту нужно приложение в соседней папке `retail-agent-hub-plan`:
+
+```bash
+npm test
+```

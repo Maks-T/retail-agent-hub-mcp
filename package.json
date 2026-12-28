@@ -1,0 +1,18 @@
+{
+  "name": "retail-agent-hub-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MCP для платформы ТЗ: передаёт запросы агентов в приложение",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18 <25"
+  },
+  "scripts": {
+    "start": "node src/index.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  }
+}
