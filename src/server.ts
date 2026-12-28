@@ -50,6 +50,11 @@ export function createMcp(planUrl: string) {
         return buf.length > 3_000_000 ? null : { data: buf.toString('base64'), mimeType }
       }
 
+      const source = async (url: string) => {
+        const r = await call(`${base}${new URL(url).pathname}`, { headers: { authorization: auth } })
+        return r.ok ? r.text() : null
+      }
+
       try { await api('GET', '/me') } catch (e: any) {
         return void (e.status === 401 ? denied() : reply(e.status ?? 502, e.message))
       }
@@ -62,7 +67,7 @@ export function createMcp(planUrl: string) {
       }
       let body: unknown
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return void reply(400, 'Неверный JSON') }
-      const server = buildServer(api, image)
+      const server = buildServer(api, image, source)
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       res.on('close', () => { void transport.close(); void server.close() })
       await server.connect(transport)

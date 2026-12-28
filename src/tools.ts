@@ -35,7 +35,10 @@ const ok = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v 
 const path = (s: string) => `/screens/${encodeURIComponent(s.trim().replace(/^№\s*/, ''))}`
 
 const tpath = (s: string) => { if (!/^[a-z0-9-]+$/.test(s)) throw new Error('Неверный id таблицы'); return `/tables/${s}` }
-export function buildServer(api: Api, image: Image) {
+/** Исходный текст файла платформы. */
+type Source = (url: string) => Promise<string | null>
+
+export function buildServer(api: Api, image: Image, source: Source) {
   const server = new McpServer({ name: 'plan', version: '1.0.0' }, { instructions: GUIDE })
   const tool = <T extends z.ZodRawShape>(name: string, title: string, description: string, input: T, write: boolean, fn: (a: any) => Promise<any>) =>
     server.registerTool(name, { title, description, inputSchema: input as z.ZodRawShape, annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false } }, async (a: any) => {
@@ -72,12 +75,18 @@ export function buildServer(api: Api, image: Image) {
     return r
   })
 
-  tool('get_ui_kit', 'UI kit', 'Согласованные цвета, размеры, шрифты и компоненты. Обязательно прочитайте перед тем, как рисовать или менять экран. kit_n передайте вместе со снимком.', { images: z.boolean().optional().describe('true: приложить образцы') }, false, async (a) => {
+  tool('get_ui_kit', 'UI kit', 'Согласованные цвета, размеры, шрифты и компоненты. Обязательно прочитайте перед тем, как рисовать или менять экран. kit_n передайте вместе со снимком.', { code: z.boolean().optional().describe('true: приложить стили и разметку живой страницы, откуда берут готовые компоненты'), images: z.boolean().optional().describe('true: приложить образцы') }, false, async (a) => {
     const s = await api('GET', path(ID_KIT))
     const ed = s.actual ?? s.proposal
     if (!ed) return ok('UI kit ещё не добавлен')
     const { goal, screen, rules, access, accept, ask } = ed.spec
-    const r: any = ok({ kit_n: ed.n, accepted: !!s.actual, warning: s.actual ? undefined : 'UI kit предложен, но ещё не согласован. Рисуйте по нему, он может измениться', purpose: goal, values_and_components: screen, rules, exceptions: access, check_before_sending: accept, open_questions: ask, sample_files: s.notes.flatMap((n: any) => n.files.map((f: any) => ({ name: f.name, url: f.url }))), new_proposal: s.actual && s.proposal ? `Предложена редакция ${s.proposal.n}, пока не действует` : undefined })
+    const r: any = ok({ kit_n: ed.n, accepted: !!s.actual, warning: s.actual ? undefined : 'UI kit предложен, но ещё не согласован. Рисуйте по нему, он может измениться', purpose: goal, values_and_components: screen, rules, exceptions: access, check_before_sending: accept, open_questions: ask, page: ed.page_url ? { view_url: ed.page_url, page_download_url: ed.page_download_url } : undefined, sample_files: s.notes.flatMap((n: any) => n.files.map((f: any) => ({ name: f.name, url: f.url }))), new_proposal: s.actual && s.proposal ? `Предложена редакция ${s.proposal.n}, пока не действует` : undefined })
+    if (a.code) {
+      const src = ed.page_download_url ? await source(ed.page_download_url) : undefined
+      // вшитые шрифты и картинки агенту не нужны и занимают почти весь файл
+      const html = src ? src.replace(/url\(\s*["']?data:[^)]*\)/g, 'url(…)').replace(/(src|href)="data:[^"]*"/g, '$1="…"') : ''
+      r.content.push({ type: 'text', text: src === undefined ? 'Живой страницы UI kit ещё нет' : src === null ? 'Страница UI kit сейчас не открывается' : html.length > 60000 ? `${html.slice(0, 60000)}\n… обрезано, полный файл: page_download_url` : html })
+    }
     if (a.images) for (const [k, label] of [['phone_url', 'Светлая тема'], ['tablet_url', 'Тёмная тема']]) {
       const img = ed[k] && (await image(ed[k]))
       if (img) r.content.push({ type: 'text', text: label }, { type: 'image', ...img })
@@ -148,7 +157,8 @@ export function buildServer(api: Api, image: Image) {
 
   tool('propose_spec', 'Предложить ТЗ', 'Новая редакция ТЗ экрана. Не присланные поля остаются прежними. Прежние голоса за открытое предложение сбрасываются. Действовать начнёт после согласия всех людей.', {
     id, base_n: z.number().int().describe('latest_n из get_screen'), why: z.string().describe('Почему меняем, одним предложением'), ...spec, ...shots,
-  }, true, async (a) => ok(await api('POST', `${path(a.id)}/editions`, { base_n: a.base_n, why: a.why, spec: pickSpec(a), phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
+    page_sha: z.string().optional().describe('Только для ui-kit: sha новой живой страницы HTML. Правьте скачанную по page_download_url. Правила и страница должны совпадать'),
+  }, true, async (a) => ok(await api('POST', `${path(a.id)}/editions`, { base_n: a.base_n, why: a.why, spec: pickSpec(a), page_sha: a.page_sha, phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
 
   tool('create_screen', 'Новый экран', 'Добавить экран, которого нет на карте. Сначала проверьте через list_screens, что его действительно нет.', {
     title: z.string(), group: z.string().describe('Одна из групп list_screens или новая'), priority: z.number().int().optional(), ...spec, ...shots,

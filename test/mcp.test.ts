@@ -61,10 +61,17 @@ test('агент проходит весь путь через MCP', { skip: !di
   app.core.createScreen(admin, { id: 'ui-kit', title: 'UI kit', group: 'Общее', spec: { screen: ['Основной цвет #0a6cff'] }, phone_sha: file.sha })
   const kit = await run(v, 'get_ui_kit', { images: true })
   assert.equal(kit.v.accepted, false)
+  // живая страница: загрузка, предложение, стили без вшитых шрифтов
+  assert.match((await run(v, 'get_ui_kit', { code: true })).content.at(-1).text, /ещё нет/)
+  const up2 = new URL((await run(v, 'get_upload_link')).v.url)
+  const page: any = await (await fetch(`${plan}${up2.pathname}${up2.search}&name=kit.html`, { method: 'PUT', body: '<!doctype html><html><head><style>@font-face{src:url(data:font/woff2;base64,AAAA)}.btn{height:44px}</style></head></html>' })).json()
+  assert.equal((await run(v, 'propose_spec', { id: 'ui-kit', base_n: 1, page_sha: page.sha, why: 'страница' })).error, false)
+  const code = (await run(v, 'get_ui_kit', { code: true })).content.at(-1).text
+  assert.ok(code.includes('.btn{height:44px}') && !code.includes('AAAA'), code)
   assert.equal(kit.content.at(-1).type, 'image')
   const blind = await run(v, 'create_screen', { title: 'Новый', group: 'Заказы', phone_sha: file.sha })
   assert.ok(blind.error && /get_ui_kit/.test(blind.v))
-  assert.equal((await run(v, 'create_screen', { title: 'Новый', group: 'Заказы', phone_sha: file.sha, kit_n: kit.v.kit_n })).error, false)
+  assert.equal((await run(v, 'create_screen', { title: 'Новый', group: 'Заказы', phone_sha: file.sha, kit_n: 2 })).error, false)
   const p = await run(v, 'propose_spec', { id: '1', base_n: 1, why: 'Депозит', rules: ['Удержание не меняет кассу'] })
   assert.equal(p.v.n, 2)
   const stale = await run(v, 'propose_spec', { id: '1', base_n: 1, why: 'x', goal: 'y' })
