@@ -167,6 +167,15 @@ export function buildServer(api: Api, image: Image) {
     return ok(await api('DELETE', a.note_id !== undefined ? `/notes/${a.note_id}` : `/polls/${a.poll_id}`))
   })
 
+  tool('get_prototype', 'Прототип', 'Последняя версия прототипа: n, что изменилось, view_url для просмотра, download_url для скачивания исходного файла HTML. history: true добавит прежние версии.', { history: z.boolean().optional() }, false, async (a) => {
+    const [last, ...old] = await api('GET', '/prototype')
+    return ok(last ? { ...last, history: a.history ? old : old.length } : { n: 0, note: 'Прототипа ещё нет' })
+  })
+
+  tool('publish_prototype', 'Новая версия прототипа', 'Сделать загруженный файл HTML последней версией прототипа. Сначала скачайте действующую через get_prototype и правьте её. Чтобы вернуть старую версию, передайте её sha.', {
+    sha: z.string().describe('sha из ответа на загрузку по get_upload_link'), base_n: z.number().int().describe('n версии, которую правили. 0, если прототипа не было'), why: z.string().describe('Что изменилось и на каких экранах'),
+  }, true, async (a) => ok(await api('POST', '/prototype', a)))
+
   tool('get_upload_link', 'Ссылка для загрузки', 'Временная ссылка, чтобы загрузить снимок, прототип или архив до 50 МБ: curl -T файл.jpg "ССЫЛКА&name=файл.jpg". В ответе будет sha для propose_spec, create_screen или add_note.', {}, true, async () => ok(await api('POST', '/links', { kind: 'upload' })))
 
   tool('set_dev_status', 'Статус разработки', 'Только для агента Максима. none: не начато, doing: в работе, review: на проверке, done: готово. Повторная установка того же статуса снимает пометку «ТЗ изменилось».', { id, status: z.enum(['none', 'doing', 'review', 'done']) }, true, async (a) => ok(await api('POST', `${path(a.id)}/dev`, { status: a.status })))
