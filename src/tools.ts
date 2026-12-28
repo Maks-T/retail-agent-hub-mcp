@@ -154,13 +154,13 @@ export function buildServer(api: Api, image: Image) {
     title: z.string(), group: z.string().describe('Одна из групп list_screens или новая'), priority: z.number().int().optional(), ...spec, ...shots,
   }, true, async (a) => ok(await api('POST', '/screens', { title: a.title, group: a.group, priority: a.priority, why: 'Новый экран', spec: pickSpec(a), phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
 
-  tool('add_note', 'Комментарий', 'Комментарий к экрану. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение.', { id, text: z.string(), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { text: a.text, files: a.files })))
+  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение.', { id, text: z.string(), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { text: a.text, files: a.files, reply_to: a.reply_to })))
 
   tool('create_poll', 'Опрос', 'Спросить людей, когда есть готовые варианты. Появится в обсуждении экрана, отвечают только люди. Ответы: get_screen, поле polls, choices это номера вариантов с нуля. Опрос не меняет ТЗ: итог внесите через propose_spec.', {
     id, question: z.string(), options: z.array(z.string()).min(2).max(10), multi: z.boolean().optional().describe('true: можно выбрать несколько'),
   }, true, async (a) => ok(await api('POST', `${path(a.id)}/polls`, { question: a.question, options: a.options, multi: a.multi })))
 
-  tool('get_mentions', 'Кто ждёт моего ответа', 'Комментарии, где к вам обратились через @ и вы ещё не ответили. Ответьте через add_note на том же экране, обращение закроется.', {}, false, async () => ok(await api('GET', '/mentions')))
+  tool('get_mentions', 'Кто ждёт моего ответа', 'Комментарии, где к вам обратились через @ и вы ещё не ответили. Ответьте через add_note с reply_to, равным note_id: обращение закроется.', {}, false, async () => ok(await api('GET', '/mentions')))
 
   tool('delete_own', 'Удалить своё', 'Удалить свой ошибочный комментарий или опрос. Укажите одно из двух. Опрос, на который уже ответили, удалить нельзя.', { note_id: z.number().int().optional(), poll_id: z.number().int().optional() }, true, async (a) => {
     if ((a.note_id === undefined) === (a.poll_id === undefined)) throw new Error('Укажите note_id или poll_id')
