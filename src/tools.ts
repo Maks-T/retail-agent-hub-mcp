@@ -39,7 +39,7 @@ const tpath = (s: string) => { if (!/^[a-z0-9-]+$/.test(s)) throw new Error('Н�
 type Source = (url: string) => Promise<string | null>
 
 export function buildServer(api: Api, image: Image, source: Source) {
-  const server = new McpServer({ name: 'plan', version: '1.1.0' }, { instructions: GUIDE })
+  const server = new McpServer({ name: 'plan', version: '1.1.1' }, { instructions: GUIDE })
   const tool = <T extends z.ZodRawShape>(name: string, title: string, description: string, input: T, write: boolean, fn: (a: any) => Promise<any>) =>
     server.registerTool(name, { title, description, inputSchema: input as z.ZodRawShape, annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false } }, async (a: any) => {
       try { return await fn(a) } catch (e: any) { return { ...ok(e.message), isError: true } }
@@ -103,7 +103,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
   const stage = z.number().int().describe('stage_id из get_plan, это не номер приоритета')
   const day = z.string().nullable().describe('Срок вида 2027-01-15, null: без срока')
   const nums = z.array(z.string())
-  tool('get_links', 'Связи экранов', 'Все переходы между экранами: from откуда, action действие как на кнопке, to куда (null: экран не указан), note пояснение, source где видели. without_links: экраны без единой связи. Связи одного экрана в обе стороны есть и в get_screen, поле links.', { id: z.string().optional().describe('Только связи этого экрана, в обе стороны') }, false, async (a) => {
+  tool('get_links', 'Связи экранов', 'Все переходы между экранами: from откуда, action действие как на кнопке, to куда (null: экран не указан, а при no_screen: true он и не нужен), note пояснение, source где видели. without_links: экраны без единой связи. Связи одного экрана в обе стороны есть и в get_screen, поле links.', { id: z.string().optional().describe('Только связи этого экрана, в обе стороны') }, false, async (a) => {
     const [all, screens] = await Promise.all([api('GET', '/flow'), api('GET', '/screens')])
     const id = a.id?.trim().replace(/^№\s*/, '')
     const links = id ? all.filter((l: any) => l.from === id || l.to === id) : all
@@ -113,11 +113,12 @@ export function buildServer(api: Api, image: Image, source: Source) {
   const linkTo = z.string().nullable().optional().describe('Номер экрана, куда ведёт. null или не указан: экрана для действия нет')
   const linkNote = z.string().optional().describe('Пояснение, например через какое окно или что открылось, если экрана нет')
   const linkSource = z.enum(['prototype', 'spec', 'both']).optional().describe('Где видели переход: прототип, ТЗ или оба')
+  const noScreen = z.boolean().optional().describe('true: отдельный экран для этого действия не нужен, например открывается только вопрос «Да или нет»')
   const linkPlace = z.number().int().optional().describe('Место среди переходов экрана, с 1')
   tool('update_links', 'Изменить связи экранов', 'Переходы между экранами, сразу по многим экранам: все правки или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. ТЗ, редакции и голоса не меняются. Обратную сторону не добавляйте, она вычисляется. Нижнее меню, шапку, «Назад» и «Закрыть» связями не считайте, переходы не додумывайте.', {
     ops: z.array(z.discriminatedUnion('op', [
-      z.object({ op: z.literal('add'), from: z.string().describe('Номер экрана, откуда'), action: z.string().describe('Действие, как написано на кнопке'), to: linkTo, note: linkNote, source: linkSource, position: linkPlace }),
-      z.object({ op: z.literal('set'), link_id: z.number().int(), action: z.string().optional(), to: linkTo, note: linkNote, source: linkSource, position: linkPlace }),
+      z.object({ op: z.literal('add'), from: z.string().describe('Номер экрана, откуда'), action: z.string().describe('Действие, как написано на кнопке'), to: linkTo, note: linkNote, source: linkSource, no_screen: noScreen, position: linkPlace }),
+      z.object({ op: z.literal('set'), link_id: z.number().int(), action: z.string().optional(), to: linkTo, note: linkNote, source: linkSource, no_screen: noScreen, position: linkPlace }),
       z.object({ op: z.literal('delete'), link_id: z.number().int() }),
     ])).min(1).max(1000),
     dry_run: z.boolean().optional().describe('true: показать изменения, ничего не сохраняя'),
