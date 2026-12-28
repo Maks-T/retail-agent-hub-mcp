@@ -55,7 +55,7 @@ claude mcp add --transport http plan https://mcp.sklad-chat.online/mcp --header 
 
 ## Установка
 
-Вместе с приложением, по файлу `deploy/INSTALL.md` в `retail-agent-hub-plan`. Отдельно нужны `npm ci --omit=dev`, `deploy/plan-mcp.service` и `deploy/nginx-mcp.conf`.
+Вместе с приложением скриптом `deploy/install.sh` из `retail-agent-hub-plan`.
 
 ## Проверка
 
