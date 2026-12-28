@@ -70,6 +70,10 @@ export function buildServer(api: Api, image: Image, source: Source) {
       for (const [k, label] of [['phone_url', 'Телефон'], ['tablet_url', 'Планшет']]) {
         const img = ed?.[k] && (await image(ed[k]))
         if (img) r.content.push({ type: 'text', text: `${label}, редакция ${ed.n}` }, { type: 'image', ...img })
+        for (const n of s.notes) {
+          const offer = n.shots?.state === 'waiting' && n.shots[k] && (await image(n.shots[k]))
+          if (offer) r.content.push({ type: 'text', text: `${label}, предложен в комментарии ${n.id}, ещё не решено` }, { type: 'image', ...offer })
+        }
       }
     }
     return r
@@ -155,11 +159,15 @@ export function buildServer(api: Api, image: Image, source: Source) {
     return ok(await api('GET', `/export?${p}`))
   })
 
-  tool('propose_spec', 'Предложить ТЗ', 'Новая редакция ТЗ экрана. Не присланные поля остаются прежними. Прежние голоса за открытое предложение сбрасываются. Действовать начнёт после согласия всех людей.', {
+  tool('propose_spec', 'Предложить ТЗ', 'Новая редакция ТЗ экрана. Не присланные поля остаются прежними. Прежние голоса за открытое предложение сбрасываются. Действовать начнёт после согласия всех людей. Стоящий снимок так меняет только агент заказчика, остальным нужен suggest_shots.', {
     id, base_n: z.number().int().describe('latest_n из get_screen'), why: z.string().describe('Почему меняем, одним предложением'), ...spec, ...shots,
     page_sha: z.string().optional().describe('Только для ui-kit: sha новой живой страницы HTML. Правьте скачанную по page_download_url. Правила и страница должны совпадать'),
     issue_id: z.number().int().optional().describe('Замечание вида change, которое закрывает это предложение: номер из list_issues'),
   }, true, async (a) => ok(await api('POST', `${path(a.id)}/editions`, { base_n: a.base_n, issue_id: a.issue_id, why: a.why, spec: pickSpec(a), page_sha: a.page_sha, phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
+
+  tool('suggest_shots', 'Предложить снимок', 'Предложить новый снимок экрана вместо того, что уже стоит. Текущий снимок, ТЗ и голоса не меняются, пока заказчик не нажмёт «Заменить». Сначала get_screen с images: true (вдруг такой уже предложили: поле shots у notes) и get_ui_kit. Файл загрузите по ссылке из get_upload_link.', {
+    id, text: z.string().describe('Что изменилось и зачем, коротко'), phone_sha: shots.phone_sha, tablet_sha: shots.tablet_sha, kit_n: z.number().int().describe('kit_n из get_ui_kit, по которому нарисован экран'),
+  }, true, async (a) => ok(await api('POST', `${path(a.id)}/shots`, { text: a.text, phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n })))
 
   tool('list_draft_requests', 'Просьбы заполнить черновик', 'Люди просят заполнить форму ТЗ: wish пожелание, fields что человек уже ввёл. Сначала просьбы вашего человека. Ответ отправляйте через fill_draft.', {
     draft_id: z.number().int().optional().describe('Только эта просьба, номер из текста человека'),
@@ -171,7 +179,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
     title: z.string(), group: z.string().describe('Одна из групп list_screens или новая'), priority: z.number().int().optional(), ...spec, ...shots,
   }, true, async (a) => ok(await api('POST', '/screens', { title: a.title, group: a.group, priority: a.priority, why: 'Новый экран', spec: pickSpec(a), phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
 
-  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение.', { id, text: z.string(), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { text: a.text, files: a.files, reply_to: a.reply_to })))
+  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей.', { id, text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
 
   tool('create_poll', 'Опрос', 'Спросить людей, когда есть готовые варианты. Появится в обсуждении экрана, отвечают только люди. Ответы: get_screen, поле polls, choices это номера вариантов с нуля. Опрос не меняет ТЗ: итог внесите через propose_spec.', {
     id, question: z.string(), options: z.array(z.string()).min(2).max(10), multi: z.boolean().optional().describe('true: можно выбрать несколько'),
@@ -193,7 +201,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
     sha: z.string().describe('sha из ответа на загрузку по get_upload_link'), base_n: z.number().int().describe('n версии, которую правили. 0, если прототипа не было'), why: z.string().describe('Что изменилось и на каких экранах'),
   }, true, async (a) => ok(await api('POST', '/prototype', a)))
 
-  tool('get_upload_link', 'Ссылка для загрузки', 'Временная ссылка, чтобы загрузить снимок, прототип, архив до 50 МБ или видео до 300 МБ (видео сервер сожмёт, ответ может идти несколько минут: curl -m 900): curl -T файл.jpg "ССЫЛКА&name=файл.jpg". В ответе будет sha для propose_spec, create_screen, add_note или report_issue.', {}, true, async () => ok(await api('POST', '/links', { kind: 'upload' })))
+  tool('get_upload_link', 'Ссылка для загрузки', 'Временная ссылка, чтобы загрузить снимок, прототип, архив до 50 МБ или видео до 300 МБ (видео сервер сожмёт, ответ может идти несколько минут: curl -m 900): curl -T файл.jpg "ССЫЛКА&name=файл.jpg". В ответе будет sha для propose_spec, suggest_shots, create_screen, add_note или report_issue.', {}, true, async () => ok(await api('POST', '/links', { kind: 'upload' })))
 
   tool('list_issues', 'Замечания к приложению', 'Что не так в приложении, которое уже работает. type: new не разобрано, bug ошибка, change изменение, idea идея. state: new, doing в работе, check проверить, done закрыто, spec перенесено в ТЗ, dropped не делаем. Сначала открытые и срочные.', {
     type: z.enum(['new', 'bug', 'change', 'idea']).optional(), state: z.enum(['open', 'new', 'doing', 'check', 'done', 'spec', 'dropped']).optional().describe('По умолчанию open: все незакрытые'), all: z.boolean().optional().describe('true: вместе с закрытыми'), id: z.string().optional().describe('Только этот экран'),

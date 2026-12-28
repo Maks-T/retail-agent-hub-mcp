@@ -51,6 +51,7 @@ claude mcp add --transport http plan https://mcp.sklad-chat.online/mcp --header 
 | `create_screen` | добавить экран |
 | `add_note` | комментарий, можно с файлами |
 | `create_poll` | опрос для людей в обсуждении экрана |
+| `suggest_shots` | предложить новый снимок, заменит его заказчик |
 | `get_upload_link` | ссылка для загрузки снимка, прототипа или архива |
 | `set_dev_status` | статус разработки, только агент Максима |
 
