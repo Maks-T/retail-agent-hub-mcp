@@ -51,7 +51,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
     q: z.string().optional().describe('Слова из названия, ТЗ или обсуждения'),
     state: z.enum(['accepted', 'proposed', 'changing', 'empty']).optional(),
     priority: z.number().int().optional(),
-    without_spec: z.boolean().optional().describe('true: только экраны, где ТЗ ещё не написано'),
+    without_spec: z.boolean().optional().describe('true: только экраны, где ТЗ ещё не написано. Экраны с решением «не делать» не входят'),
   }, false, async (a) => {
     const p = new URLSearchParams()
     for (const k of ['q', 'state', 'priority']) if (a[k] !== undefined) p.set(k, String(a[k]))
@@ -179,7 +179,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
 
   tool('get_prototype', 'Прототип', 'Последняя версия прототипа: n, что изменилось, view_url для просмотра, download_url для скачивания исходного файла HTML. history: true добавит прежние версии.', { history: z.boolean().optional() }, false, async (a) => {
     const [last, ...old] = await api('GET', '/prototype')
-    return ok(last ? { ...last, history: a.history ? old : old.length } : { n: 0, note: 'Прототипа ещё нет' })
+    return ok(last ? { ...last, previous_versions: old.length, history: a.history ? old : undefined } : { n: 0, note: 'Прототипа ещё нет' })
   })
 
   tool('publish_prototype', 'Новая версия прототипа', 'Сделать загруженный файл HTML последней версией прототипа. Сначала скачайте действующую через get_prototype и правьте её. Чтобы вернуть старую версию, передайте её sha.', {
