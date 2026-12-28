@@ -161,6 +161,12 @@ export function buildServer(api: Api, image: Image, source: Source) {
     issue_id: z.number().int().optional().describe('Замечание вида change, которое закрывает это предложение: номер из list_issues'),
   }, true, async (a) => ok(await api('POST', `${path(a.id)}/editions`, { base_n: a.base_n, issue_id: a.issue_id, why: a.why, spec: pickSpec(a), page_sha: a.page_sha, phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
 
+  tool('list_draft_requests', 'Просьбы заполнить черновик', 'Люди просят заполнить форму ТЗ: wish пожелание, fields что человек уже ввёл. Сначала просьбы вашего человека. Ответ отправляйте через fill_draft.', {
+    draft_id: z.number().int().optional().describe('Только эта просьба, номер из текста человека'),
+  }, false, async (a) => ok(await api('GET', `/drafts${a.draft_id === undefined ? '' : `?id=${a.draft_id}`}`)))
+  tool('fill_draft', 'Заполнить черновик ТЗ', 'Заполняет поля открытой формы у человека, который попросил. В ТЗ ничего не сохраняется: человек прочитает, исправит и предложит сам. Перед этим get_screen с images: true и get_ui_kit. Присылайте только нужные поля, каждое целиком. Введённое человеком сохраняйте и дополняйте. Повторный вызов заменяет прежний ответ.', {
+    draft_id: z.number().int(), ...spec, why: z.string().optional().describe('Почему меняем, одним предложением: подставится в форму'), note: z.string().optional().describe('Коротко человеку: на что опирались и что проверить'),
+  }, true, async (a) => ok(await api('POST', `/drafts/${a.draft_id}/fill`, { spec: pickSpec(a), why: a.why, note: a.note })))
   tool('create_screen', 'Новый экран', 'Добавить экран, которого нет на карте. Сначала проверьте через list_screens, что его действительно нет.', {
     title: z.string(), group: z.string().describe('Одна из групп list_screens или новая'), priority: z.number().int().optional(), ...spec, ...shots,
   }, true, async (a) => ok(await api('POST', '/screens', { title: a.title, group: a.group, priority: a.priority, why: 'Новый экран', spec: pickSpec(a), phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))

@@ -47,6 +47,7 @@ claude mcp add --transport http plan https://mcp.sklad-chat.online/mcp --header 
 | `get_changes` | что изменилось с даты |
 | `export_spec` | ТЗ по многим экранам: Markdown, JSON или ссылка на ZIP |
 | `propose_spec` | предложить новую редакцию ТЗ |
+| `list_draft_requests`, `fill_draft` | просьба человека заполнить форму ТЗ. Поля появляются у него в форме, сохраняет их он сам |
 | `create_screen` | добавить экран |
 | `add_note` | комментарий, можно с файлами |
 | `create_poll` | опрос для людей в обсуждении экрана |

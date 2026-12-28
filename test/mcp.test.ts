@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 25)
+  assert.equal(names.length, 27)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -116,6 +116,14 @@ test('агент проходит весь путь через MCP', { skip: !di
   await run(m, 'update_issue', { issue_id: wish.v.issue_id, type: 'change' })
   assert.equal((await run(v, 'propose_spec', { id: '1', base_n: 2, goal: 'Иначе', why: 'замечание', issue_id: wish.v.issue_id })).error, false)
   assert.equal((await run(v, 'list_issues', { all: true })).v.issues.find((x: any) => x.issue_id === wish.v.issue_id).state, 'spec')
+
+  const d = app.core.drafts.ask(app.core.users.get('vitaly')!, { screen_id: '1', wish: 'Коротко' })
+  assert.equal((await run(v, 'list_draft_requests')).v[0].wish, 'Коротко')
+  const was = app.core.getScreen('1').latest_n
+  const fill = await run(v, 'fill_draft', { draft_id: d.draft_id, goal: 'Из черновика', rules: ['Раз'], why: 'Заполнил агент' })
+  assert.equal(fill.v.saved_to_spec, false, String(fill.v))
+  assert.equal(app.core.getScreen('1').latest_n, was)
+  assert.deepEqual(app.core.drafts.mine(app.core.users.get('vitaly')!, '1')!.spec, { goal: 'Из черновика', rules: ['Раз'] })
 
   app.auth.revoke('agent-vitaly')
   await assert.rejects(v.listTools())
