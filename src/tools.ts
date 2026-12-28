@@ -39,7 +39,7 @@ const tpath = (s: string) => { if (!/^[a-z0-9-]+$/.test(s)) throw new Error('Н�
 type Source = (url: string) => Promise<string | null>
 
 export function buildServer(api: Api, image: Image, source: Source) {
-  const server = new McpServer({ name: 'plan', version: '1.2.0' }, { instructions: GUIDE })
+  const server = new McpServer({ name: 'plan', version: '1.3.0' }, { instructions: GUIDE })
   const tool = <T extends z.ZodRawShape>(name: string, title: string, description: string, input: T, write: boolean, fn: (a: any) => Promise<any>) =>
     server.registerTool(name, { title, description, inputSchema: input as z.ZodRawShape, annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false } }, async (a: any) => {
       try { return await fn(a) } catch (e: any) { return { ...ok(e.message), isError: true } }
@@ -221,7 +221,20 @@ export function buildServer(api: Api, image: Image, source: Source) {
     title: z.string(), group: z.string().describe('Одна из групп list_screens или новая'), priority: z.number().int().optional(), ...spec, ...shots,
   }, true, async (a) => ok(await api('POST', '/screens', { title: a.title, group: a.group, priority: a.priority, why: 'Новый экран', spec: pickSpec(a), phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
 
-  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей.', { id, text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
+  const mark = z.object({ kind: z.enum(['ask', 'fix', 'gap']), action: z.string().max(200).optional().describe('Только для gap: название кнопки, после которой нет экрана') })
+  tool('list_questions', 'Вопросы и правки', 'Что люди отметили в обсуждениях и ещё не решили, по всем экранам сразу. kind: ask вопрос, fix исправить снимок или ТЗ, gap нет экрана после кнопки action. spot: место на снимке долями от 0 до 1, сам снимок через get_screen с images: true. spec_questions: вопросы из поля ask самих ТЗ. Начинайте отсюда, когда человек просит разобрать его вопросы или замечания к экранам. Ошибки работающего приложения: list_issues.', {
+    kind: z.enum(['ask', 'fix', 'gap']).optional(), id: z.string().optional().describe('Только этот экран'), author: z.string().optional().describe('Кто отметил: vitaly, andrey, maxim, anastasia'),
+  }, false, async (a) => {
+    const p = new URLSearchParams({ spec: a.author ? '0' : '1' })
+    if (a.kind) p.set('kind', a.kind)
+    if (a.author) p.set('author', a.author)
+    if (a.id) p.set('screen', a.id.trim().replace(/^№\s*/, ''))
+    const r = await api('GET', `/marks?${p}`)
+    return ok({ count: r.marks.length, ...r })
+  })
+  tool('mark_note', 'Отметить тему', 'Поставить или снять метку у первого сообщения уже написанной темы: ask вопрос, fix исправить, gap нет экрана. Чужие темы отмечайте, только если об этом попросил человек.', { note_id: z.number().int(), mark: mark.nullable().describe('null: снять метку') }, true, async (a) => ok(await api('PATCH', `/notes/${a.note_id}`, { mark: a.mark })))
+
+  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей.', { id, text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов'), mark: mark.optional().describe('Только для новой темы: ask вопрос, fix исправить, gap нет экрана. Без метки обычный комментарий') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { mark: a.mark, text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
 
   tool('create_poll', 'Опрос', 'Спросить людей, когда есть готовые варианты. Появится в обсуждении экрана, отвечают только люди. Ответы: get_screen, поле polls, choices это номера вариантов с нуля. Опрос не меняет ТЗ: итог внесите через propose_spec.', {
     id, topic_id: z.number().int().optional().describe('Опрос в общей теме: topic_id из get_topics'), question: z.string(), options: z.array(z.string()).min(2).max(10), multi: z.boolean().optional().describe('true: можно выбрать несколько'),

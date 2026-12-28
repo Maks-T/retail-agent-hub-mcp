@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 35)
+  assert.equal(names.length, 37)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -84,6 +84,11 @@ test('агент проходит весь путь через MCP', { skip: !di
   assert.equal((await run(m, 'set_dev_status', { id: '1', status: 'doing' })).error, false)
   assert.ok((await run(v, 'set_dev_status', { id: '1', status: 'done' })).error)
   assert.equal((await run(v, 'add_note', { id: '1', text: 'Проверил', files: [file.sha] })).error, false)
+  const asked = (await run(v, 'add_note', { id: '1', text: 'Что будет при возврате?', mark: { kind: 'ask' } })).v.note_id
+  const found = (await run(m, 'list_questions', { id: '№1', kind: 'ask' })).v
+  assert.deepEqual([found.marks.map((x: any) => x.note_id), found.marks[0].author, Array.isArray(found.spec_questions)], [[asked], 'agent-vitaly', true])
+  assert.equal((await run(v, 'mark_note', { note_id: asked, mark: null })).error, false)
+  assert.equal((await run(v, 'list_questions', { author: 'agent-vitaly' })).v.count, 0)
   assert.ok((await run(v, 'get_changes', { since: '2020-01-01' })).v.length >= 8)
 
   const poll = await run(v, 'create_poll', { id: '1', question: 'Какой?', options: ['А', 'Б'] })
