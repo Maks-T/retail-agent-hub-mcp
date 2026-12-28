@@ -57,7 +57,7 @@ export function createMcp(planUrl: string) {
       let size = 0
       for await (const c of req) {
         size += c.length
-        if (size > 1 << 20) return void reply(413, 'Слишком большой запрос', { connection: 'close' })
+        if (size > 4 << 20) return void reply(413, 'Слишком большой запрос', { connection: 'close' })
         chunks.push(c)
       }
       let body: unknown

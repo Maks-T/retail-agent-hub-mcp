@@ -34,6 +34,7 @@ const pickSpec = (a: Record<string, unknown>) => Object.fromEntries(Object.keys(
 const ok = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] })
 const path = (s: string) => `/screens/${encodeURIComponent(s.trim().replace(/^№\s*/, ''))}`
 
+const tpath = (s: string) => { if (!/^[a-z0-9-]+$/.test(s)) throw new Error('Неверный id таблицы'); return `/tables/${s}` }
 export function buildServer(api: Api, image: Image) {
   const server = new McpServer({ name: 'plan', version: '1.0.0' }, { instructions: GUIDE })
   const tool = <T extends z.ZodRawShape>(name: string, title: string, description: string, input: T, write: boolean, fn: (a: any) => Promise<any>) =>
@@ -83,6 +84,54 @@ export function buildServer(api: Api, image: Image) {
     }
     return r
   })
+
+  tool('get_plan', 'План', 'Приоритеты по важности: срок, состояние (now: главное сейчас, late: просрочен, soon: срок в течение недели, next: дальше, done: готов), экраны, сколько ТЗ согласовано и сделано, последние правки плана.', {}, false, async () => ok(await api('GET', '/plan')))
+
+  const stage = z.number().int().describe('stage_id из get_plan, это не номер приоритета')
+  const day = z.string().nullable().describe('Срок вида 2027-01-15, null: без срока')
+  const nums = z.array(z.string())
+  tool('update_plan', 'Изменить план', 'Только для агента Максима. Правки применяются по порядку: все или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия.', {
+    ops: z.array(z.discriminatedUnion('op', [
+      z.object({ op: z.literal('add'), title: z.string(), due: day.optional(), note: z.string().optional(), place: z.number().int().optional().describe('Место по важности, 1 самое важное'), screens: nums.optional() }),
+      z.object({ op: z.literal('set'), stage_id: stage, title: z.string().optional(), due: day.optional(), note: z.string().optional(), done: z.boolean().optional() }),
+      z.object({ op: z.literal('move'), stage_id: stage, place: z.number().int() }),
+      z.object({ op: z.literal('screens'), stage_id: stage, add: nums.optional(), remove: nums.optional() }),
+      z.object({ op: z.literal('shift'), days: z.number().int().describe('На сколько дней, назад с минусом'), from_stage_id: stage.optional().describe('Сдвинуть этот и все следующие. Не указан: весь план') }),
+      z.object({ op: z.literal('remove'), stage_id: stage }),
+    ])).min(1).max(100),
+    why: z.string().optional().describe('Почему меняем'), dry_run: z.boolean().optional().describe('true: показать итог, ничего не сохраняя'),
+  }, true, async (a) => ok(await api('POST', '/plan', a)))
+
+  tool('list_tables', 'Таблицы', 'Ведомости, расчёт спринтов, спринты, календарный план и таблицы, которые собираются сами: priorities и screens.', {}, false, async () => ok(await api('GET', '/tables')))
+
+  tool('get_table', 'Таблица', 'Содержимое в TSV. Первая колонка _row: номер строки для update_table. n нужен как base_n.', {
+    id: z.string().describe('id из list_tables'), columns: z.array(z.string()).optional().describe('Только эти колонки'), q: z.string().optional().describe('Только строки с этим текстом'),
+    from: z.number().int().optional().describe('С какой строки'), limit: z.number().int().optional().describe('Сколько строк, по умолчанию 300'), version: z.number().int().optional().describe('Прежняя версия'), history: z.boolean().optional(),
+  }, false, async (a) => {
+    const t = await api('GET', `${tpath(a.id)}${a.version ? `?n=${a.version}` : ''}`)
+    const cols: string[] = a.columns ?? t.columns
+    const at = cols.map((c) => { const i = t.columns.indexOf(c); if (i < 0) throw new Error(`Нет колонки «${c}». Есть: ${t.columns.join(', ')}`); return i })
+    const all = (t.rows as string[][]).map((r, i) => ({ n: i + 1, r })).filter((x) => x.n >= (a.from ?? 1) && (!a.q || x.r.join(' ').toLocaleLowerCase('ru').includes(a.q.toLocaleLowerCase('ru'))))
+    const part = all.slice(0, a.limit ?? 300)
+    const cell = (c: string) => (/[\t\n"]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)
+    const head = { id: t.id, title: t.title, n: t.n, auto: t.auto || undefined, rows_total: t.rows.length, rows_found: all.length, rows_shown: part.length, link: t.link, history: a.history ? t.history : undefined }
+    return { content: [{ type: 'text' as const, text: JSON.stringify(head) }, { type: 'text' as const, text: [['_row', ...cols], ...part.map((x) => [`${x.n}`, ...at.map((i) => x.r[i])])].map((r) => r.map(cell).join('\t')).join('\n') }] }
+  })
+
+  tool('create_table', 'Новая таблица', 'Только для агента Максима. Сначала проверьте list_tables.', { id: z.string().describe('Латиницей, например sprints'), title: z.string(), text: z.string().describe('CSV или TSV, первая строка: названия колонок'), why: z.string().optional() }, true, async (a) => ok(await api('POST', '/tables', a)))
+
+  const val = z.union([z.string(), z.number()])
+  tool('update_table', 'Изменить таблицу', 'Только для агента Максима. Одно из: ops (точечные правки), text (таблица целиком, CSV или TSV), restore_n (вернуть версию). Сначала dry_run: true, покажите человеку summary и changes.', {
+    id: z.string(), base_n: z.number().int().describe('n из get_table'), why: z.string().optional(), dry_run: z.boolean().optional(), text: z.string().optional(), restore_n: z.number().int().optional(),
+    ops: z.array(z.discriminatedUnion('op', [
+      z.object({ op: z.literal('set'), row: z.number().int().describe('_row из get_table'), column: z.string(), value: val }),
+      z.object({ op: z.literal('add'), values: z.record(z.string(), val), before: z.number().int().optional().describe('Вставить перед строкой _row, иначе в конец') }),
+      z.object({ op: z.literal('remove'), row: z.number().int() }),
+      z.object({ op: z.literal('add_column'), column: z.string() }),
+      z.object({ op: z.literal('rename_column'), column: z.string(), to: z.string() }),
+      z.object({ op: z.literal('remove_column'), column: z.string() }),
+    ])).optional(),
+  }, true, async ({ id: table, ...a }) => ok(await api('POST', tpath(table), a)))
 
   tool('get_changes', 'Что изменилось', 'События с указанной даты: предложения, голоса, согласования, комментарии, статусы.', { since: z.string().describe('Дата или дата со временем, например 2026-12-28') }, false, async (a) => ok(await api('GET', `/events?since=${encodeURIComponent(a.since)}`)))
 

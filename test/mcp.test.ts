@@ -42,7 +42,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 12)
+  assert.equal(names.length, 18)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -82,6 +82,22 @@ test('агент проходит весь путь через MCP', { skip: !di
   const poll = await run(v, 'create_poll', { id: '1', question: 'Какой?', options: ['А', 'Б'] })
   app.core.answerPoll(app.core.users.get('vitaly'), poll.v.poll_id, [1])
   assert.deepEqual((await run(v, 'get_screen', { id: '1' })).v.polls[0].votes[0].choices, [1])
+
+  const ops = [{ op: 'add', title: 'Первый запуск', due: '2027-01-15', screens: ['1'] }]
+  assert.ok((await run(v, 'update_plan', { ops })).error)
+  const dry = await run(m, 'update_plan', { ops, dry_run: true })
+  assert.equal(dry.v.changes.length, 1)
+  assert.equal((await run(m, 'get_plan')).v.stages.length, 0)
+  assert.equal((await run(m, 'update_plan', { ops, why: 'Запуск' })).v.saved, true)
+  assert.equal((await run(v, 'get_plan')).v.stages[0].due, '2027-01-15')
+
+  assert.ok((await run(v, 'create_table', { id: 'sprints', title: 'Спринты', text: 'Спринт\tЧасы' })).error)
+  assert.equal((await run(m, 'create_table', { id: 'sprints', title: 'Спринты', text: 'Спринт;Часы\nС1;"4,5"\nС2;8' })).error, false)
+  const tb = await run(v, 'get_table', { id: 'sprints', q: 'С2' })
+  assert.equal(tb.v.n, 1)
+  assert.equal(tb.content[1].text, '_row\tСпринт\tЧасы\n2\tС2\t8')
+  assert.equal((await run(m, 'update_table', { id: 'sprints', base_n: 1, ops: [{ op: 'set', row: 2, column: 'Часы', value: 9 }] })).v.changes[0], 'С2: Часы: 8 → 9')
+  assert.ok((await run(m, 'update_table', { id: 'sprints', base_n: 1, restore_n: 1 })).error)
 
   app.auth.revoke('agent-vitaly')
   await assert.rejects(v.listTools())

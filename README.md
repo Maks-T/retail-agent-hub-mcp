@@ -38,6 +38,10 @@ claude mcp add --transport http plan https://mcp.sklad-chat.online/mcp --header 
 | `list_screens` | список экранов с поиском и состоянием |
 | `get_screen` | ТЗ, предложение, голоса, обсуждение, по запросу сами снимки |
 | `get_ui_kit` | согласованные стили и компоненты, читать перед любым рисунком |
+| `get_plan` | приоритеты, сроки, что важно сейчас |
+| `update_plan` | правка плана, только агент Максима; `dry_run` показывает итог без сохранения |
+| `list_tables`, `get_table` | ведомости, спринты, календарный план |
+| `create_table`, `update_table` | правка таблиц, только агент Максима; есть `dry_run` |
 | `get_changes` | что изменилось с даты |
 | `export_spec` | ТЗ по многим экранам: Markdown, JSON или ссылка на ZIP |
 | `propose_spec` | предложить новую редакцию ТЗ |
