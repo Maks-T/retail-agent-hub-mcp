@@ -127,6 +127,13 @@ test('агент проходит весь путь через MCP', { skip: !di
   assert.equal(dry.v.changes.length, 1)
   assert.equal((await run(m, 'get_plan')).v.stages.length, 0)
   assert.equal((await run(m, 'update_plan', { ops, why: 'Запуск' })).v.saved, true)
+  {
+    const p = (await run(m, 'get_plan', {})).v, x = p.stages.flatMap((s: any) => s.screens)[0].id
+    assert.equal((await run(m, 'update_plan', { ops: [{ op: 'backlog', screens: [x], why: 'Позже' }], dry_run: true })).v.saved, false)
+    assert.match((await run(m, 'update_plan', { ops: [{ op: 'backlog', screens: [x], why: 'Позже' }] })).v.changes[0], /В бэклог/)
+    assert.equal((await run(m, 'get_plan', {})).v.backlog[0].screen_id, x)
+    assert.equal((await run(m, 'update_plan', { ops: [{ op: 'restore', screens: [x], stage_id: p.stages.find((s: any) => s.screens.some((y: any) => y.id === x)).stage_id }] })).v.saved, true)
+  }
   assert.equal((await run(v, 'get_plan')).v.stages[0].due, '2027-01-15')
 
   assert.ok((await run(v, 'create_table', { id: 'sprints', title: 'Спринты', text: 'Спринт\tЧасы' })).error)

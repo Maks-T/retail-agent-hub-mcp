@@ -39,7 +39,7 @@ const tpath = (s: string) => { if (!/^[a-z0-9-]+$/.test(s)) throw new Error('Н�
 type Source = (url: string) => Promise<string | null>
 
 export function buildServer(api: Api, image: Image, source: Source) {
-  const server = new McpServer({ name: 'plan', version: '1.3.0' }, { instructions: GUIDE })
+  const server = new McpServer({ name: 'plan', version: '1.3.1' }, { instructions: GUIDE })
   const tool = <T extends z.ZodRawShape>(name: string, title: string, description: string, input: T, write: boolean, fn: (a: any) => Promise<any>) =>
     server.registerTool(name, { title, description, inputSchema: input as z.ZodRawShape, annotations: { readOnlyHint: !write, destructiveHint: false, openWorldHint: false } }, async (a: any) => {
       try { return await fn(a) } catch (e: any) { return { ...ok(e.message), isError: true } }
@@ -59,7 +59,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
     return ok({ count: list.length, screens: list.map((s: any) => ({ id: s.id, title: s.title, group: s.group, priority: s.priority, state: s.state, has_spec: s.has_spec, questions: s.questions, do_not_build: s.skip, dev: s.dev, spec_changed: s.spec_changed, comments: s.notes, open_polls: s.polls })) })
   })
 
-  tool('get_screen', 'Экран целиком', 'Действующее ТЗ (actual), предложение с голосами и отличиями (proposal), обсуждение, связи с другими экранами в обе стороны (links). latest_n нужен для propose_spec.', {
+  tool('get_screen', 'Экран целиком', 'Действующее ТЗ (actual), предложение с голосами и отличиями (proposal), обсуждение, связи с другими экранами в обе стороны (links). Если backlog заполнен, экран отложен и разрабатывать его нельзя. latest_n нужен для propose_spec.', {
     id, images: z.boolean().optional().describe('true: приложить сами снимки, чтобы увидеть экран'), history: z.boolean().optional().describe('true: добавить прежние редакции'),
   }, false, async (a) => {
     const s = await api('GET', path(a.id))
@@ -98,7 +98,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
     return r
   })
 
-  tool('get_plan', 'План', 'Приоритеты по важности: срок, состояние (now: главное сейчас, late: просрочен, soon: срок в течение недели, next: дальше, done: готов), экраны, сколько ТЗ согласовано и сделано, последние правки плана.', {}, false, async () => ok(await api('GET', '/plan')))
+  tool('get_plan', 'План', 'Приоритеты по важности: срок, состояние (now: главное сейчас, late: просрочен, soon: срок в течение недели, next: дальше, done: готов), экраны, сколько ТЗ согласовано и сделано, backlog: отложенные экраны с причиной, их сейчас не разрабатывают, последние правки плана.', {}, false, async () => ok(await api('GET', '/plan')))
 
   const stage = z.number().int().describe('stage_id из get_plan, это не номер приоритета')
   const day = z.string().nullable().describe('Срок вида 2027-01-15, null: без срока')
@@ -153,6 +153,8 @@ export function buildServer(api: Api, image: Image, source: Source) {
       z.object({ op: z.literal('screens'), stage_id: stage, add: nums.optional(), remove: nums.optional() }),
       z.object({ op: z.literal('shift'), days: z.number().int().describe('На сколько дней, назад с минусом'), from_stage_id: stage.optional().describe('Сдвинуть этот и все следующие. Не указан: весь план') }),
       z.object({ op: z.literal('remove'), stage_id: stage }),
+      z.object({ op: z.literal('backlog'), screens: nums.optional(), stage_id: stage.optional().describe('Вместо screens: приоритет целиком'), why: z.string().describe('Почему откладываем'), back: z.string().optional().describe('Когда вернуться') }).describe('Отложить: экран уходит из плана, ТЗ и обсуждение остаются'),
+      z.object({ op: z.literal('restore'), screens: nums, stage_id: stage.nullable().optional().describe('В какой приоритет. Не указан: без приоритета') }).describe('Вернуть из бэклога'),
     ])).min(1).max(100),
     why: z.string().optional().describe('Почему меняем'), dry_run: z.boolean().optional().describe('true: показать итог, ничего не сохраняя'),
   }, true, async (a) => ok(await api('POST', '/plan', a)))
@@ -234,7 +236,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
   })
   tool('mark_note', 'Отметить тему', 'Поставить или снять метку у первого сообщения уже написанной темы: ask вопрос, fix исправить, gap нет экрана. Чужие темы отмечайте, только если об этом попросил человек.', { note_id: z.number().int(), mark: mark.nullable().describe('null: снять метку') }, true, async (a) => ok(await api('PATCH', `/notes/${a.note_id}`, { mark: a.mark })))
 
-  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей.', { id, text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов'), mark: mark.optional().describe('Только для новой темы: ask вопрос, fix исправить, gap нет экрана. Без метки обычный комментарий') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { mark: a.mark, text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
+  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей.', { id, text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете. Если это не первое сообщение ветки, в ответе появится ссылка на него. В прочитанной переписке поле quote: на какое сообщение отвечали'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов'), mark: mark.optional().describe('Только для новой темы: ask вопрос, fix исправить, gap нет экрана. Без метки обычный комментарий') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { mark: a.mark, text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
 
   tool('create_poll', 'Опрос', 'Спросить людей, когда есть готовые варианты. Появится в обсуждении экрана, отвечают только люди. Ответы: get_screen, поле polls, choices это номера вариантов с нуля. Опрос не меняет ТЗ: итог внесите через propose_spec.', {
     id, topic_id: z.number().int().optional().describe('Опрос в общей теме: topic_id из get_topics'), question: z.string(), options: z.array(z.string()).min(2).max(10), multi: z.boolean().optional().describe('true: можно выбрать несколько'),
