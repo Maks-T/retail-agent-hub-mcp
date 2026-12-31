@@ -79,7 +79,11 @@ export function buildServer(api: Api, image: Image, source: Source) {
     return r
   })
 
-  tool('get_ui_kit', 'UI kit', 'Согласованные цвета, размеры, шрифты и компоненты. Обязательно прочитайте перед тем, как рисовать или менять экран. kit_n передайте вместе со снимком.', { code: z.boolean().optional().describe('true: приложить стили и разметку живой страницы, откуда берут готовые компоненты'), images: z.boolean().optional().describe('true: приложить образцы') }, false, async (a) => {
+  tool('get_ui_kit', 'UI kit', 'Согласованные цвета, размеры, шрифты и компоненты. Обязательно прочитайте перед тем, как рисовать или менять экран. kit_n передайте вместе со снимком. Для кусочков прототипа: components перечисляет компоненты и классы, name отдаёт один компонент с примером и кодом.', { name: z.string().optional().describe('Имя компонента: только он, без остального'), components: z.boolean().optional().describe('true: только список компонентов со свойствами и классы'), code: z.boolean().optional().describe('true: приложить стили и разметку живой страницы, откуда берут готовые компоненты'), images: z.boolean().optional().describe('true: приложить образцы') }, false, async (a) => {
+    if (a.name || a.components) {
+      const k = await api('GET', `/kit${a.name ? `?name=${encodeURIComponent(a.name)}` : ''}`)
+      return ok(a.name ? k : k.components.length ? `ui-kit, редакция ${k.n}${k.accepted ? '' : ', ещё не согласована'}\n${k.components.map((c: any) => `${c.name} ${c.props}${c.about ? ` // ${c.about}` : ''}`).join('\n')}\nКлассы: ${k.classes.join(' ')}` : k.hint)
+    }
     const s = await api('GET', path(ID_KIT))
     const ed = s.actual ?? s.proposal
     if (!ed) return ok('UI kit ещё не добавлен')
@@ -208,6 +212,43 @@ export function buildServer(api: Api, image: Image, source: Source) {
     page_sha: z.string().optional().describe('Только для ui-kit: sha новой живой страницы HTML. Правьте скачанную по page_download_url. Правила и страница должны совпадать'),
     issue_id: z.number().int().optional().describe('Замечание вида change, которое закрывает это предложение: номер из list_issues'),
   }, true, async (a) => ok(await api('POST', `${path(a.id)}/editions`, { base_n: a.base_n, issue_id: a.issue_id, why: a.why, spec: pickSpec(a), page_sha: a.page_sha, phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
+
+  const piece = z.string().describe('Номер экрана, ui-kit, app или data')
+  const change = { spec: z.object(spec).optional().describe('ТЗ той же редакцией, только изменённые поля. Экран без ТЗ согласовать нельзя'), why: z.string().optional().describe('Что изменилось и зачем'), dry_run: z.boolean().optional().describe('true: только проверить запреты, не сохранять') }
+  const saved = (r: any) => ok(r.dry_run || r.unchanged ? r : { n: r.n, changed_files: r.changed_files, votes_reset: r.votes_reset, needs_spec: r.needs_spec, link_notes: r.link_notes?.length ? r.link_notes : undefined, link: r.link })
+
+  tool('get_piece', 'Кусочек прототипа', 'Прототип хранится кусочками: один экран, одна папка. Без полей: список экранов без кода. process: экраны шага схемы. id: контракт и файлы с размерами, latest_n для правки. id и file: текст одного файла.', {
+    id: piece.optional(), file: z.string().optional().describe('Например screen.tsx'), part: z.number().int().optional().describe('Часть длинного файла, от 1 до parts'), process: z.string().optional().describe('Код шага, например П1-И5 или П1.2'),
+  }, false, async (a) => {
+    if (a.id !== undefined) {
+      const p = new URLSearchParams()
+      for (const k of ['file', 'part']) if (a[k] !== undefined) p.set(k, String(a[k]))
+      const r = await api('GET', `${path(a.id)}/piece?${p}`)
+      // текст отдельным куском: в JSON каждая кавычка и перенос строки удваиваются
+      if (r.text === undefined) return ok(r)
+      const { text, ...head } = r
+      return { content: [...ok(JSON.stringify(head)).content, { type: 'text', text }] }
+    }
+    const list = await api('GET', `/pieces${a.process ? `?process=${encodeURIComponent(a.process)}` : ''}`)
+    return ok(list.length ? `id | название | блок | кусочек${a.process ? ' | шаги' : ''}\n${list.map((s: any) => [s.id, s.title, s.block ?? '-', !s.piece ? 'нет' : s.accepted ? 'согласован' : 'ждёт согласования', ...(s.process ? [s.process.join(' ')] : [])].join(' | ')).join('\n')}` : 'Экранов с этим шагом нет')
+  })
+
+  tool('edit_piece', 'Поправить кусочек', 'Точечная замена в файлах кусочка, предлагает новую редакцию. old встречается в файле ровно один раз. Прочитайте только нужный файл, передайте base_n = latest_n. Согласуют люди.', {
+    id: piece, base_n: z.number().int(), edits: z.array(z.object({ file: z.string(), old: z.string(), new: z.string() })), ...change,
+  }, true, async ({ id: s, ...a }) => saved(await api('POST', `${path(s)}/piece`, a)))
+
+  tool('put_piece', 'Записать файлы кусочка', 'Новый кусочек или замена файлов целиком, предлагает новую редакцию. Экрану нужны screen.json (контракт) и screen.tsx, общим кусочкам index.tsx. Остальные файлы остаются. Картинку сначала загрузите по ссылке из get_upload_link. app и data меняет агент Максима.', {
+    id: piece, base_n: z.number().int().describe('latest_n из get_piece'), files: z.record(z.string(), z.union([z.string(), z.object({ sha: z.string() }), z.null()])).describe('Имя файла: текст, { sha } загруженной картинки или null, чтобы удалить'), replace: z.boolean().optional().describe('true: оставить только эти файлы'), ...change,
+  }, true, async ({ id: s, ...a }) => saved(await api('POST', `${path(s)}/piece`, a)))
+
+  tool('build_prototype', 'Собрать прототип', 'Собирает согласованные кусочки, а где их нет, последнее предложение с меткой. draft: то же, но с предложением этого экрана. check: проверить один кусочек и пробную сборку, ничего не сохраняя.', {
+    draft: piece.optional(), check: piece.optional(),
+  }, true, async (a) => {
+    const r = await api('POST', '/builds', a)
+    if (r.check) return ok(r)
+    const b = r.build
+    return ok({ build: b.n, fresh: r.fresh, url: b.url, download_url: b.download_url, minutes: 60, screens: b.screens.length, not_accepted: b.screens.filter((s: any) => !s.accepted).length, changed: b.changed, removed: b.removed.length ? b.removed : undefined, broken: b.broken.length ? b.broken : undefined })
+  })
 
   tool('suggest_shots', 'Предложить снимок', 'Предложить новый снимок экрана вместо того, что уже стоит. Текущий снимок, ТЗ и голоса не меняются, пока заказчик не нажмёт «Заменить». Сначала get_screen с images: true (вдруг такой уже предложили: поле shots у notes) и get_ui_kit. Файл загрузите по ссылке из get_upload_link.', {
     id, text: z.string().describe('Что изменилось и зачем, коротко'), phone_sha: shots.phone_sha, tablet_sha: shots.tablet_sha, kit_n: z.number().int().describe('kit_n из get_ui_kit, по которому нарисован экран'),

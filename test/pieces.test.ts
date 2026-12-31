@@ -1,0 +1,105 @@
+// Кусочки прототипа через MCP с настоящим приложением и его службой сборки.
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, before, test } from 'node:test'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { createMcp } from '../src/server.ts'
+
+const here = resolve(import.meta.dirname, '../..')
+const dir = process.env.PLAN_APP ?? ['plan-app', 'retail-agent-hub-plan'].map((d) => join(here, d)).find(existsSync)
+const skip = !dir && 'рядом нет приложения'
+const tmp = mkdtempSync(join(tmpdir(), 'mcp-pieces-'))
+let kit: any, s: any, service: any, mcp: any, m: Client, v: Client, url: URL
+const sent: string[] = []
+const run = async (c: Client, name: string, args = {}) => {
+  const r: any = await c.callTool({ name, arguments: args })
+  let v = r.content[0].text
+  try { v = JSON.parse(v) } catch {}
+  return { error: !!r.isError, v, text: r.content.map((x: any) => x.text).join('\n'), last: r.content.at(-1).text }
+}
+before(async () => {
+  if (skip) return
+  kit = await import(join(dir!, 'test/pieces.ts'))
+  service = await kit.builder(join(tmp, 'b.sock'))
+  s = await kit.site(join(tmp, 'hub'), join(tmp, 'plan.db'), { buildSocket: join(tmp, 'b.sock') })
+  await s.screens()
+  s.app.server.on('request', (q: any) => sent.push(`${q.method} ${decodeURIComponent(q.url)}`))
+  mcp = createMcp(s.base)
+  await new Promise<void>((r) => mcp.listen(0, '127.0.0.1', r))
+  url = new URL(`http://127.0.0.1:${(mcp.address() as AddressInfo).port}/mcp`)
+  const connect = async (user: string) => { const c = new Client({ name: 'test', version: '1' }); await c.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { authorization: `Bearer ${s.app.auth.addToken(user)}` } } })); return c }
+  m = await connect('agent-maxim'); v = await connect('agent-vitaly')
+})
+after(async () => {
+  if (skip) return
+  service.kill(); mcp.closeAllConnections(); mcp.close(); s.app.server.closeAllConnections(); await s.app.close(); rmSync(tmp, { recursive: true, force: true })
+})
+
+test('новые кусочки: вместе с ТЗ, общие только у агента Максима', { skip }, async () => {
+  const kitN = (await run(m, 'get_piece', { id: 'ui-kit' })).v.latest_n
+  assert.equal((await run(m, 'put_piece', { id: 'ui-kit', base_n: kitN, files: kit.piece('ui-kit') })).error, false)
+  assert.match((await run(v, 'put_piece', { id: 'data', base_n: 0, files: kit.piece('data') })).text, /агент Максима/)
+  for (const id of ['data', 'app']) assert.equal((await run(m, 'put_piece', { id, base_n: 0, files: kit.piece(id) })).error, false)
+  for (const id of ['32', '34', '129']) {
+    const r = await run(v, 'put_piece', { id, base_n: (await run(v, 'get_piece', { id })).v.latest_n, files: kit.piece(id), spec: { goal: `Цель ${id}` }, why: 'Первый кусочек' })
+    assert.equal(r.error, false, r.text)
+    assert.equal(r.v.needs_spec, undefined)
+  }
+  assert.equal(s.app.core.getScreen('34').proposal.spec.goal, 'Цель 34')
+})
+
+test('правка одного текста: прочитан только один файл одного экрана', { skip }, async () => {
+  const list = await run(v, 'get_piece')
+  assert.match(list.text, /34 \| Выдача и оплата \| orders \| ждёт согласования/)
+  assert.match(list.text, /41 \| Отмена заказа \| - \| нет/)
+  assert.match((await run(v, 'get_piece', { process: 'П1-И5' })).text, /34 \|[^\n]*П1-И5/)
+  sent.length = 0
+  const p = await run(v, 'get_piece', { id: '34' })
+  const f = await run(v, 'get_piece', { id: '34', file: 'screen.tsx' })
+  assert.equal(f.last, kit.piece('34')['screen.tsx'])
+  const r = await run(v, 'edit_piece', { id: '34', base_n: p.v.latest_n, edits: [{ file: 'screen.tsx', old: 'Заказ уже оплачен', new: 'Оплата получена' }], why: 'Короче' })
+  assert.equal(r.error, false, r.text)
+  assert.deepEqual(r.v.changed_files, ['screen.tsx'])
+  assert.deepEqual(sent.filter((x) => !x.endsWith('/api/me')), ['GET /api/screens/34/piece', 'GET /api/screens/34/piece?file=screen.tsx', 'POST /api/screens/34/piece'])
+  assert.ok(p.text.length + f.text.length + r.text.length < 3500, String(p.text.length + f.text.length + r.text.length))
+  assert.match((await run(v, 'edit_piece', { id: '34', base_n: p.v.latest_n, edits: [{ file: 'screen.tsx', old: 'Депозит', new: 'x' }] })).text, /Прочитайте кусочек заново/)
+})
+
+test('запрет называет файл, строку и что делать; dry_run ничего не сохраняет', { skip }, async () => {
+  const n = (await run(v, 'get_piece', { id: '32' })).v.latest_n
+  const bad = await run(v, 'edit_piece', { id: '32', base_n: n, edits: [{ file: 'screen.tsx', old: '<p>Заказов пока нет</p>', new: "<p style={{ top: 1 }}>x</p>" }], dry_run: true })
+  assert.equal(bad.error, true)
+  assert.match(bad.text, /screen\.tsx:6 Свой style запрещён\. Берите компонент/)
+  assert.equal((await run(v, 'edit_piece', { id: '32', base_n: n, edits: [{ file: 'screen.tsx', old: 'Заказов пока нет', new: 'Пусто' }], dry_run: true })).v.ok, true)
+  assert.equal((await run(v, 'get_piece', { id: '32' })).v.latest_n, n)
+})
+
+test('сборка, просмотр предложения и проверка', { skip }, async () => {
+  const b = await run(v, 'build_prototype')
+  assert.equal(b.error, false, b.text)
+  assert.deepEqual([b.v.build, b.v.screens, b.v.not_accepted], [1, 3, 3])
+  assert.match(b.v.url, /#\/play\//)
+  const file = new URL(b.v.download_url)
+  assert.equal((await fetch(s.base + file.pathname + file.search)).status, 200)
+  assert.equal((await run(v, 'build_prototype', { check: '34' })).v.ok, true)
+  assert.equal(s.app.builds.list().length, 1)
+  assert.match((await run(v, 'build_prototype', { draft: '41' })).text, /ещё нет кусочка/)
+})
+
+test('компоненты UI kit: список и один подробно', { skip }, async () => {
+  const all = await run(v, 'get_ui_kit', { components: true })
+  assert.match(all.text, /Button .*kind\?/)
+  assert.match(all.text, /Классы: .*grow/)
+  assert.doesNotMatch(all.text, /return <button/)
+  assert.match((await run(v, 'get_ui_kit', { name: 'Button' })).v.code, /return <button/)
+  assert.equal((await run(v, 'get_ui_kit')).error, false)
+})
+
+test('описания инструментов не разрослись', { skip }, async () => {
+  const size = JSON.stringify((await v.listTools()).tools).length
+  assert.ok(size < 47_000, String(size))
+})

@@ -33,7 +33,7 @@ export function createMcp(planUrl: string) {
       if (req.method !== 'POST') return void reply(405, 'Только POST', { allow: 'POST' })
 
       const call = async (url: string, init: RequestInit = {}) => {
-        try { return await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) }) } catch { throw new ApiError(502, 'Приложение не отвечает, попробуйте позже') }
+        try { return await fetch(url, { ...init, signal: AbortSignal.timeout(url.endsWith('/api/builds') ? 90_000 : 30_000) }) } catch { throw new ApiError(502, 'Приложение не отвечает, попробуйте позже') }
       }
       const api = async (method: string, p: string, body?: unknown) => {
         const r = await call(`${base}/api${p}`, { method, headers: { authorization: auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
