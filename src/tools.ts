@@ -30,6 +30,15 @@ const shots = {
 }
 const id = z.string().describe('Номер экрана, например 41 или 4а')
 const ID_KIT = 'ui-kit'
+const fail = (m: string): never => { throw new Error(m) }
+/** Длинный текст отдаётся частями по строкам. */
+const PART = 18_000
+function inParts(text: string, part = 1) {
+  const out = ['']
+  for (const l of text.split(/(?<=\n)/)) { if (out.at(-1)!.length + l.length > PART && out.at(-1)) out.push(''); out[out.length - 1] += l }
+  if (!Number.isInteger(part) || part < 1 || part > out.length) throw new Error(`part: от 1 до ${out.length}`)
+  return out.length === 1 ? text : `${out[part - 1]}\nЧасть ${part} из ${out.length}`
+}
 const pickSpec = (a: Record<string, unknown>) => Object.fromEntries(Object.keys(spec).filter((k) => a[k] !== undefined).map((k) => [k, a[k]]))
 const ok = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] })
 const path = (s: string) => `/screens/${encodeURIComponent(s.trim().replace(/^№\s*/, ''))}`
@@ -223,6 +232,13 @@ export function buildServer(api: Api, image: Image, source: Source) {
   const change = { spec: z.object(spec).optional().describe('ТЗ той же редакцией, только изменённые поля. Экран без ТЗ согласовать нельзя'), why: z.string().optional().describe('Что изменилось и зачем'), dry_run: z.boolean().optional().describe('true: только проверить запреты, не сохранять') }
   const saved = (r: any) => ok(r.dry_run || r.unchanged ? r : { n: r.n, changed_files: r.changed_files, votes_reset: r.votes_reset, needs_spec: r.needs_spec, link_notes: r.link_notes?.length ? r.link_notes : undefined, link: r.link })
 
+  tool('get_process', 'Схемы процессов', 'С этого начинайте: решения принимают по процессу, экраны потом. Без id: список схем. С id: шаги (номер блока, код, экраны), переходы, пояснения и незакрытые ветки. Комментарий к шагу: add_note со scheme.', {
+    id: z.string().optional().describe('П1 или Общая'), part: z.number().int().optional().describe('Часть длинного ответа, от 1'),
+  }, false, async (a) => {
+    if (a.id === undefined) { const l = await api('GET', '/processes'); return ok(l.length ? l.map((s: any) => `${s.id}. ${s.title}, шагов: ${s.steps}`).join('\n') : 'Схем пока нет') }
+    return ok(inParts((await api('GET', `/processes/${encodeURIComponent(a.id.trim())}/text`)).text, a.part))
+  })
+
   tool('get_piece', 'Кусочек прототипа', 'Прототип хранится кусочками: один экран, одна папка. Без полей: список экранов без кода. process: экраны шага схемы. id: контракт и файлы с размерами, latest_n для правки. id и file: текст одного файла.', {
     id: piece.optional(), file: z.string().optional().describe('Например screen.tsx'), part: z.number().int().optional().describe('Часть длинного файла, от 1 до parts'), process: z.string().optional().describe('Код шага, например П1-И5 или П1.2'),
   }, false, async (a) => {
@@ -284,7 +300,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
   })
   tool('mark_note', 'Отметить тему', 'Поставить или снять метку у первого сообщения уже написанной темы: ask вопрос, fix исправить, gap нет экрана. Чужие темы отмечайте, только если об этом попросил человек.', { note_id: z.number().int(), mark: mark.nullable().describe('null: снять метку') }, true, async (a) => ok(await api('PATCH', `/notes/${a.note_id}`, { mark: a.mark })))
 
-  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей.', { id, text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете. Если это не первое сообщение ветки, в ответе появится ссылка на него. В прочитанной переписке поле quote: на какое сообщение отвечали'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов'), mark: mark.optional().describe('Только для новой темы: ask вопрос, fix исправить, gap нет экрана. Без метки обычный комментарий') }, true, async (a) => ok(await api('POST', `${path(a.id)}/notes`, { mark: a.mark, text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
+  tool('add_note', 'Комментарий', 'Комментарий к экрану. Без reply_to это новая тема, с reply_to ответ в ветке. Можно приложить загруженные файлы. Чтобы позвать участника, напишите @Имя, например @Виталий или @Агент Андрея: в ответе mentioned перечислит, кто увидит обращение. Чтобы обсудить один пункт ТЗ, передайте about. В get_screen у таких веток поле ref, а в decision решение людей. Комментарий к схеме процесса: scheme вместо id.', { id: id.optional(), scheme: z.object({ process: z.string().describe('П1 или Общая'), step: z.string().optional().describe('Код или название шага'), node: z.string().optional().describe('Номер блока из get_process, если название повторяется'), sheet: z.string().optional().describe('Лист, по умолчанию «Как будет»'), x: z.number().optional(), y: z.number().optional() }).optional().describe('Место на схеме: шаг, точка или, без них, вся схема. Только для новой ветки; для ответа id "общие" и reply_to'), text: z.string(), about: z.object({ field: z.enum(['goal', 'screen', 'rules', 'access', 'accept', 'ask']), text: z.string() }).optional().describe('Только для новой темы: раздел и точный текст пункта из get_screen'), reply_to: z.number().int().optional().describe('Номер комментария, на который отвечаете. Если это не первое сообщение ветки, в ответе появится ссылка на него. В прочитанной переписке поле quote: на какое сообщение отвечали'), files: z.array(z.string()).optional().describe('Отпечатки sha загруженных файлов'), mark: mark.optional().describe('Только для новой темы: ask вопрос, fix исправить, gap нет экрана. Без метки обычный комментарий') }, true, async (a) => ok(await api('POST', `${path(a.id ?? (a.scheme ? 'общие' : fail('Укажите id экрана или scheme')))}/notes`, { scheme: a.scheme, mark: a.mark, text: a.text, files: a.files, reply_to: a.reply_to, about: a.about })))
 
   tool('create_poll', 'Опрос', 'Спросить людей, когда есть готовые варианты. Появится в обсуждении экрана, отвечают только люди. Ответы: get_screen, поле polls, choices это номера вариантов с нуля. Опрос не меняет ТЗ: итог внесите через propose_spec.', {
     id, topic_id: z.number().int().optional().describe('Опрос в общей теме: topic_id из get_topics'), question: z.string(), options: z.array(z.string()).min(2).max(10), multi: z.boolean().optional().describe('true: можно выбрать несколько'),

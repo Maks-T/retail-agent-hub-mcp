@@ -99,7 +99,23 @@ test('компоненты UI kit: список и один подробно', {
   assert.equal((await run(v, 'get_ui_kit')).error, false)
 })
 
+test('процесс: прочитать схему, написать о шаге, ответить', { skip }, async () => {
+  assert.match((await run(v, 'get_process')).text, /Схем пока нет/)
+  const { readSchemes } = await import(join(dir!, 'src/penpot.ts')), { penpot, process1 } = await import(join(dir!, 'test/penpot.ts'))
+  s.app.processes.save(readSchemes(penpot({ 'П1. Заказ': process1() })).schemes)
+  assert.match((await run(v, 'get_process')).text, /^П1\. Заказ, шагов: 3$/)
+  assert.match((await run(v, 'get_process', { id: 'П1' })).text, /П1-И5 \| Выдача и оплата \| №34/)
+  const n = await run(v, 'add_note', { scheme: { process: 'П1', step: 'П1-И5' }, text: 'Виден ли депозит? @Агент Максима' })
+  assert.equal(n.error, false, n.text)
+  assert.match(n.v.link, /#\/schemes\//)
+  assert.match((await run(m, 'get_mentions')).text, /#\/schemes\//)
+  assert.equal((await run(m, 'add_note', { id: 'общие', reply_to: n.v.note_id, text: 'Да' })).error, false)
+  assert.match((await run(v, 'get_process', { id: 'П1' })).text, new RegExp(`note_id ${n.v.note_id}, шаг «Выдача и оплата»`))
+  assert.match((await run(v, 'add_note', { text: 'x' })).text, /Укажите id экрана или scheme/)
+  assert.match((await run(v, 'add_note', { scheme: { process: 'П1', step: 'нет' }, text: 'x' })).text, /Такого блока/)
+})
+
 test('описания инструментов не разрослись', { skip }, async () => {
   const size = JSON.stringify((await v.listTools()).tools).length
-  assert.ok(size < 48_000, String(size))
+  assert.ok(size < 50_000, String(size))
 })
