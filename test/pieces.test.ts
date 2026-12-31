@@ -115,7 +115,19 @@ test('процесс: прочитать схему, написать о шаг�
   assert.match((await run(v, 'add_note', { scheme: { process: 'П1', step: 'нет' }, text: 'x' })).text, /Такого блока/)
 })
 
+test('блок: часы и проверка сдвига', { skip }, async () => {
+  const add = await run(m, 'update_plan', { ops: [{ op: 'add', title: 'Касса', gives: 'Продаёт', hours: 21 }, { op: 'add', title: 'Заказы', gives: 'Ведёт заказы', hours: 21 }] })
+  assert.equal(add.error, false, add.text)
+  const p = (await run(m, 'get_plan')).v, a = p.stages.find((x: any) => x.title === 'Касса')
+  assert.equal(a.work.hours, 21)
+  assert.ok(p.project.launch)
+  const dry = await run(m, 'update_plan', { ops: [{ op: 'set', stage_id: a.stage_id, spent: 5, left: 60 }], base_v: p.v, dry_run: true })
+  assert.equal(dry.v.saved, false)
+  assert.ok(dry.v.shift.launch.days > 0)
+  assert.match((await run(m, 'update_plan', { ops: [{ op: 'set', stage_id: a.stage_id, left: 1 }], base_v: p.v - 1 })).text, /План успели изменить/)
+})
+
 test('описания инструментов не разрослись', { skip }, async () => {
   const size = JSON.stringify((await v.listTools()).tools).length
-  assert.ok(size < 50_000, String(size))
+  assert.ok(size < 52_000, String(size))
 })

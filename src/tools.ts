@@ -111,7 +111,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
     return r
   })
 
-  tool('get_plan', 'План', 'Приоритеты по важности: срок, состояние (now: главное сейчас, late: просрочен, soon: срок в течение недели, next: дальше, done: готов), экраны, сколько ТЗ согласовано и сделано, backlog: отложенные экраны с причиной, их сейчас не разрабатывают, последние правки плана.', {}, false, async () => ok(await api('GET', '/plan')))
+  tool('get_plan', 'План', 'Приоритеты по важности: срок, состояние (now: главное сейчас, late: просрочен, soon: срок в течение недели, next: дальше, done: готов), экраны, сколько ТЗ согласовано и сделано, backlog: отложенные экраны с причиной, их сейчас не разрабатывают, последние правки плана. У блоков work: hours, spent, left, start и end по расчёту, base исходный план, lag отставание в днях; project: дата запуска и отставание. v нужен для update_plan.', {}, false, async () => ok(await api('GET', '/plan')))
 
   const stage = z.number().int().describe('stage_id из get_plan, это не номер приоритета')
   const day = z.string().nullable().describe('Срок вида 2027-01-15, null: без срока')
@@ -161,13 +161,17 @@ export function buildServer(api: Api, image: Image, source: Source) {
   const block = {
     key: z.string().nullable().optional().describe('Ключ блока, он же block в screen.json, например orders'), gives: z.string().optional().describe('Что получит магазин, две строки'), ready: z.string().optional().describe('Что уже работает'),
     launch: z.boolean().optional().describe('Нужен до запуска'), depends: z.array(z.number().int()).optional().describe('stage_id блоков, без которых этот не заработает'), process: z.array(z.string()).optional().describe('Коды схем: П1, П1-И5'),
+    hours: z.number().nullable().optional().describe('Часы блока по плану. Даты считает платформа'), spent: z.number().nullable().optional().describe('Потрачено часов, вместе с left'), left: z.number().nullable().optional().describe('Осталось часов: ваша честная оценка, а не hours минус spent'),
+    fresh: z.boolean().optional().describe('Начать с нового дня'), began: z.string().nullable().optional().describe('Начали по факту, 2027-01-15'), ended: z.string().nullable().optional().describe('Закончили по факту, вместе с done: true'), proto: z.boolean().optional().describe('Прототип блока готов'),
   }
-  tool('update_plan', 'Изменить план', 'Только для агента Максима. Правки применяются по порядку: все или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. Приоритет с полями key, gives, ready, launch, depends, process это блок: экран стоит только в одном блоке, блок стоит после тех, от кого зависит.', {
+  tool('update_plan', 'Изменить план', 'Только для агента Максима. Правки применяются по порядку: все или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. Приоритет с полями key, gives, ready, launch, depends, process это блок: экран стоит только в одном блоке, блок стоит после тех, от кого зависит. Ответ shift показывает, как сдвинутся даты и запуск. Меняете статус разработки: обновите spent и left блока.', {
     ops: z.array(z.discriminatedUnion('op', [
       z.object({ op: z.literal('add'), title: z.string(), due: day.optional(), note: z.string().optional(), place: z.number().int().optional().describe('Место по важности, 1 самое важное'), screens: nums.optional(), ...block }),
       z.object({ op: z.literal('set'), stage_id: stage, title: z.string().optional(), due: day.optional(), note: z.string().optional(), done: z.boolean().optional(), ...block }),
       z.object({ op: z.literal('archive'), stage_ids: z.array(z.number().int()).optional().describe('Не указаны: все прежние приоритеты, блоки остаются') }).describe('Прежние приоритеты в архив, связи с экранами сохраняются'),
       z.object({ op: z.literal('unarchive'), stage_id: stage }),
+      z.object({ op: z.literal('settings'), k: z.number().optional().describe('Запас на общие работы, 1.03'), cap: z.number().optional().describe('Часов в рабочем дне'), off: z.array(z.string()).optional().describe('Нерабочие дни, весь список'), start: z.string().optional() }).describe('Настройки расчёта дат'),
+      z.object({ op: z.literal('baseline') }).describe('Зафиксировать нынешние даты как исходный план. Только по просьбе человека'),
       z.object({ op: z.literal('move'), stage_id: stage, place: z.number().int() }),
       z.object({ op: z.literal('screens'), stage_id: stage, add: nums.optional(), remove: nums.optional() }),
       z.object({ op: z.literal('shift'), days: z.number().int().describe('На сколько дней, назад с минусом'), from_stage_id: stage.optional().describe('Сдвинуть этот и все следующие. Не указан: весь план') }),
@@ -175,6 +179,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
       z.object({ op: z.literal('backlog'), screens: nums.optional(), stage_id: stage.optional().describe('Вместо screens: приоритет целиком'), why: z.string().describe('Почему откладываем'), back: z.string().optional().describe('Когда вернуться') }).describe('Отложить: экран уходит из плана, ТЗ и обсуждение остаются'),
       z.object({ op: z.literal('restore'), screens: nums, stage_id: stage.nullable().optional().describe('В какой приоритет. Не указан: без приоритета') }).describe('Вернуть из бэклога'),
     ])).min(1).max(100),
+    base_v: z.number().int().optional().describe('v из get_plan: если план успели изменить, правка не пройдёт'),
     why: z.string().optional().describe('Почему меняем'), dry_run: z.boolean().optional().describe('true: показать итог, ничего не сохраняя'),
   }, true, async (a) => ok(await api('POST', '/plan', a)))
 
