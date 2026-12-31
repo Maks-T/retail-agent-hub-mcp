@@ -148,7 +148,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
   })
   const groupId = z.number().int().describe('group_id из get_flow')
   const parentId = z.number().int().nullable().optional().describe('В какую группу вложить, только на один уровень. null: на общую схему')
-  tool('update_groups', 'Изменить группы схемы', 'Группы экранов на странице «Схема»: все правки или ни одной. Экран входит в одну группу. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. ТЗ, голоса и разделы карты не меняются.', {
+  tool('update_groups', 'Изменить группы схемы', 'Прежние группы экранов, людям их больше не показываем, страницы собраны по блокам: все правки или ни одной. Экран входит в одну группу. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. ТЗ, голоса и разделы карты не меняются.', {
     ops: z.array(z.discriminatedUnion('op', [
       z.object({ op: z.literal('add'), title: z.string(), parent_id: parentId, screens: nums.optional().describe('Номера экранов, из прежних групп они уйдут'), groups: z.array(z.number().int()).optional().describe('group_id групп, которые вложить в новую') }),
       z.object({ op: z.literal('set'), group_id: groupId, title: z.string().optional(), parent_id: parentId }),
@@ -288,7 +288,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
   tool('fill_draft', 'Заполнить черновик ТЗ', 'Заполняет поля открытой формы у человека, который попросил. В ТЗ ничего не сохраняется: человек прочитает, исправит и предложит сам. Перед этим get_screen с images: true и get_ui_kit. Присылайте только нужные поля, каждое целиком. Введённое человеком сохраняйте и дополняйте. Повторный вызов заменяет прежний ответ.', {
     draft_id: z.number().int(), ...spec, why: z.string().optional().describe('Почему меняем, одним предложением: подставится в форму'), note: z.string().optional().describe('Коротко человеку: на что опирались и что проверить'),
   }, true, async (a) => ok(await api('POST', `/drafts/${a.draft_id}/fill`, { spec: pickSpec(a), why: a.why, note: a.note })))
-  tool('create_screen', 'Новый экран', 'Добавить экран, которого нет на карте. Сначала проверьте через list_screens, что его действительно нет.', {
+  tool('create_screen', 'Новый экран', 'Добавить экран, которого ещё нет. Сначала проверьте через list_screens, что его действительно нет.', {
     title: z.string(), group: z.string().describe('Одна из групп list_screens или новая'), priority: z.number().int().optional(), ...spec, ...shots,
   }, true, async (a) => ok(await api('POST', '/screens', { title: a.title, group: a.group, priority: a.priority, why: 'Новый экран', spec: pickSpec(a), phone_sha: a.phone_sha, tablet_sha: a.tablet_sha, kit_n: a.kit_n, skip: a.do_not_build })))
 
