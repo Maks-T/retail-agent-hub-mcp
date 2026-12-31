@@ -116,6 +116,10 @@ test('процесс: прочитать схему, написать о шаг�
   assert.equal(go.error, false, go.text)
   assert.deepEqual([go.v.process, go.v.missing], ['П1', ['41']])
   assert.match(go.v.process_url, /#\/schemes\/%D0%9F1\/p-$/)
+  // область и стрелка: координаты из get_process
+  assert.equal((await run(v, 'add_note', { scheme: { process: 'П1', x: 300, y: 450, w: 80, h: 40 }, text: 'Пустое место' })).v.scheme.kind, 'area')
+  assert.equal((await run(v, 'add_note', { scheme: { process: 'П1', step: 'Заказы', to: { step: 'Отмена' } }, text: 'Сюда' })).v.scheme.kind, 'arrow')
+  assert.match((await run(m, 'get_process', { id: 'П1' })).text, /область на листе «Как будет»: x 300, y 450[\s\S]*стрелка от «Заказы» к «Отмена»/)
   assert.match((await run(v, 'add_note', { text: 'x' })).text, /Укажите id экрана или scheme/)
   assert.match((await run(v, 'add_note', { scheme: { process: 'П1', step: 'нет' }, text: 'x' })).text, /Такого блока/)
 })
