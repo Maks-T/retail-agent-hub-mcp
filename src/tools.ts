@@ -241,13 +241,14 @@ export function buildServer(api: Api, image: Image, source: Source) {
     id: piece, base_n: z.number().int().describe('latest_n из get_piece'), files: z.record(z.string(), z.union([z.string(), z.object({ sha: z.string() }), z.null()])).describe('Имя файла: текст, { sha } загруженной картинки или null, чтобы удалить'), replace: z.boolean().optional().describe('true: оставить только эти файлы'), ...change,
   }, true, async ({ id: s, ...a }) => saved(await api('POST', `${path(s)}/piece`, a)))
 
-  tool('build_prototype', 'Собрать прототип', 'Собирает согласованные кусочки, а где их нет, последнее предложение с меткой. draft: то же, но с предложением этого экрана. check: проверить один кусочек и пробную сборку, ничего не сохраняя.', {
-    draft: piece.optional(), check: piece.optional(),
-  }, true, async (a) => {
+  tool('build_prototype', 'Собрать прототип', 'Собирает согласованные кусочки, а где их нет, последнее предложение с меткой. draft: то же, но с предложением этого экрана. check: проверить один кусочек и пробную сборку, ничего не сохраняя. Ответ на draft содержит shots: команду, которая снимает экран по состояниям и отправляет снимки «было и стало». shots с номером экрана: та же команда для общей сборки.', {
+    draft: piece.optional(), check: piece.optional(), shots: piece.optional(),
+  }, true, async ({ shots: shot, ...a }) => {
     const r = await api('POST', '/builds', a)
     if (r.check) return ok(r)
     const b = r.build
-    return ok({ build: b.n, fresh: r.fresh, url: b.url, download_url: b.download_url, minutes: 60, screens: b.screens.length, not_accepted: b.screens.filter((s: any) => !s.accepted).length, changed: b.changed, removed: b.removed.length ? b.removed : undefined, broken: b.broken.length ? b.broken : undefined })
+    const shots = shot === undefined ? b.shots : (await api('GET', `/builds/${b.n}/shots?screen=${encodeURIComponent(shot)}`)).command
+    return ok({ build: b.n, fresh: r.fresh, url: b.url, download_url: b.download_url, minutes: 60, shots, screens: b.screens.length, not_accepted: b.screens.filter((s: any) => !s.accepted).length, changed: b.changed, removed: b.removed.length ? b.removed : undefined, broken: b.broken.length ? b.broken : undefined })
   })
 
   tool('suggest_shots', 'Предложить снимок', 'Предложить новый снимок экрана вместо того, что уже стоит. Текущий снимок, ТЗ и голоса не меняются, пока заказчик не нажмёт «Заменить». Сначала get_screen с images: true (вдруг такой уже предложили: поле shots у notes) и get_ui_kit. Файл загрузите по ссылке из get_upload_link.', {
