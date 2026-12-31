@@ -101,5 +101,5 @@ test('компоненты UI kit: список и один подробно', {
 
 test('описания инструментов не разрослись', { skip }, async () => {
   const size = JSON.stringify((await v.listTools()).tools).length
-  assert.ok(size < 47_000, String(size))
+  assert.ok(size < 48_000, String(size))
 })

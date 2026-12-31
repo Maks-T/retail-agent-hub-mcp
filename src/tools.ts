@@ -149,10 +149,16 @@ export function buildServer(api: Api, image: Image, source: Source) {
     dry_run: z.boolean().optional().describe('true: показать изменения, ничего не сохраняя'),
   }, true, async (a) => ok(await api('POST', '/map', { ops: a.ops, dry_run: a.dry_run })))
 
-  tool('update_plan', 'Изменить план', 'Только для агента Максима. Правки применяются по порядку: все или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия.', {
+  const block = {
+    key: z.string().nullable().optional().describe('Ключ блока, он же block в screen.json, например orders'), gives: z.string().optional().describe('Что получит магазин, две строки'), ready: z.string().optional().describe('Что уже работает'),
+    launch: z.boolean().optional().describe('Нужен до запуска'), depends: z.array(z.number().int()).optional().describe('stage_id блоков, без которых этот не заработает'), process: z.array(z.string()).optional().describe('Коды схем: П1, П1-И5'),
+  }
+  tool('update_plan', 'Изменить план', 'Только для агента Максима. Правки применяются по порядку: все или ни одной. Сначала вызовите с dry_run: true, покажите человеку changes и сохраняйте после его согласия. Приоритет с полями key, gives, ready, launch, depends, process это блок: экран стоит только в одном блоке, блок стоит после тех, от кого зависит.', {
     ops: z.array(z.discriminatedUnion('op', [
-      z.object({ op: z.literal('add'), title: z.string(), due: day.optional(), note: z.string().optional(), place: z.number().int().optional().describe('Место по важности, 1 самое важное'), screens: nums.optional() }),
-      z.object({ op: z.literal('set'), stage_id: stage, title: z.string().optional(), due: day.optional(), note: z.string().optional(), done: z.boolean().optional() }),
+      z.object({ op: z.literal('add'), title: z.string(), due: day.optional(), note: z.string().optional(), place: z.number().int().optional().describe('Место по важности, 1 самое важное'), screens: nums.optional(), ...block }),
+      z.object({ op: z.literal('set'), stage_id: stage, title: z.string().optional(), due: day.optional(), note: z.string().optional(), done: z.boolean().optional(), ...block }),
+      z.object({ op: z.literal('archive'), stage_ids: z.array(z.number().int()).optional().describe('Не указаны: все прежние приоритеты, блоки остаются') }).describe('Прежние приоритеты в архив, связи с экранами сохраняются'),
+      z.object({ op: z.literal('unarchive'), stage_id: stage }),
       z.object({ op: z.literal('move'), stage_id: stage, place: z.number().int() }),
       z.object({ op: z.literal('screens'), stage_id: stage, add: nums.optional(), remove: nums.optional() }),
       z.object({ op: z.literal('shift'), days: z.number().int().describe('На сколько дней, назад с минусом'), from_stage_id: stage.optional().describe('Сдвинуть этот и все следующие. Не указан: весь план') }),
