@@ -237,7 +237,7 @@ export function buildServer(api: Api, image: Image, source: Source) {
   const change = { spec: z.object(spec).optional().describe('ТЗ той же редакцией, только изменённые поля. Экран без ТЗ согласовать нельзя'), why: z.string().optional().describe('Что изменилось и зачем'), dry_run: z.boolean().optional().describe('true: только проверить запреты, не сохранять') }
   const saved = (r: any) => ok(r.dry_run || r.unchanged ? r : { n: r.n, changed_files: r.changed_files, votes_reset: r.votes_reset, needs_spec: r.needs_spec, link_notes: r.link_notes?.length ? r.link_notes : undefined, link: r.link })
 
-  tool('get_process', 'Схемы процессов', 'С этого начинайте: решения принимают по процессу, экраны потом. Без id: список схем. С id: шаги (номер блока, код, экраны), переходы, пояснения и незакрытые ветки. Комментарий к шагу: add_note со scheme.', {
+  tool('get_process', 'Схемы процессов', 'С этого начинайте: решения принимают по процессу, экраны потом. Без id: список схем. С id: шаги (номер блока, код, экраны), переходы, пояснения, экраны процесса (у каких есть кусочек), незакрытые ветки схемы, прототипа и общих тем, ссылка на запуск. Комментарий к шагу: add_note со scheme.', {
     id: z.string().optional().describe('П1 или Общая'), part: z.number().int().optional().describe('Часть длинного ответа, от 1'),
   }, false, async (a) => {
     if (a.id === undefined) { const l = await api('GET', '/processes'); return ok(l.length ? l.map((s: any) => `${s.id}. ${s.title}, шагов: ${s.steps}`).join('\n') : 'Схем пока нет') }
@@ -268,14 +268,14 @@ export function buildServer(api: Api, image: Image, source: Source) {
     id: piece, base_n: z.number().int().describe('latest_n из get_piece'), files: z.record(z.string(), z.union([z.string(), z.object({ sha: z.string() }), z.null()])).describe('Имя файла: текст, { sha } загруженной картинки или null, чтобы удалить'), replace: z.boolean().optional().describe('true: оставить только эти файлы'), ...change,
   }, true, async ({ id: s, ...a }) => saved(await api('POST', `${path(s)}/piece`, a)))
 
-  tool('build_prototype', 'Собрать прототип', 'Собирает согласованные кусочки, а где их нет, последнее предложение с меткой. draft: то же, но с предложением этого экрана. check: проверить один кусочек и пробную сборку, ничего не сохраняя. Ответ на draft содержит shots: команду, которая снимает экран по состояниям и отправляет снимки «было и стало». shots с номером экрана: та же команда для общей сборки.', {
-    draft: piece.optional(), check: piece.optional(), shots: piece.optional(),
+  tool('build_prototype', 'Собрать прототип', 'Собирает согласованные кусочки, а где их нет, последнее предложение с меткой. process, например П1: ссылка на запуск этого процесса и экраны, которых в нём ещё нет. draft: то же, но с предложением этого экрана. check: проверить один кусочек и пробную сборку, ничего не сохраняя. Ответ на draft содержит shots: команду, которая снимает экран по состояниям и отправляет снимки «было и стало». shots с номером экрана: та же команда для общей сборки.', {
+    process: z.string().optional().describe('П1: запустить этот процесс'), draft: piece.optional(), check: piece.optional(), shots: piece.optional(),
   }, true, async ({ shots: shot, ...a }) => {
     const r = await api('POST', '/builds', a)
     if (r.check) return ok(r)
     const b = r.build
     const shots = shot === undefined ? b.shots : (await api('GET', `/builds/${b.n}/shots?screen=${encodeURIComponent(shot)}`)).command
-    return ok({ build: b.n, fresh: r.fresh, url: b.url, download_url: b.download_url, minutes: 60, shots, screens: b.screens.length, not_accepted: b.screens.filter((s: any) => !s.accepted).length, changed: b.changed, removed: b.removed.length ? b.removed : undefined, broken: b.broken.length ? b.broken : undefined })
+    return ok({ ...(r.process ? { process: r.process.id, process_url: r.process.url, missing: r.process.missing } : {}), build: b.n, fresh: r.fresh, url: b.url, download_url: b.download_url, minutes: 60, shots, screens: b.screens.length, not_accepted: b.screens.filter((s: any) => !s.accepted).length, changed: b.changed, removed: b.removed.length ? b.removed : undefined, broken: b.broken.length ? b.broken : undefined })
   })
 
   tool('suggest_shots', 'Предложить снимок', 'Предложить новый снимок экрана вместо того, что уже стоит. Текущий снимок, ТЗ и голоса не меняются, пока заказчик не нажмёт «Заменить». Сначала get_screen с images: true (вдруг такой уже предложили: поле shots у notes) и get_ui_kit. Файл загрузите по ссылке из get_upload_link.', {
