@@ -35,8 +35,8 @@ export function createMcp(planUrl: string) {
       const call = async (url: string, init: RequestInit = {}) => {
         try { return await fetch(url, { ...init, signal: AbortSignal.timeout(url.endsWith('/api/builds') ? 90_000 : 30_000) }) } catch { throw new ApiError(502, 'Приложение не отвечает, попробуйте позже') }
       }
-      const api = async (method: string, p: string, body?: unknown) => {
-        const r = await call(`${base}/api${p}`, { method, headers: { authorization: auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
+      const api = async (method: string, p: string, body?: unknown, project?: string) => {
+        const r = await call(`${base}${project ? `/p/${project}` : ''}/api${p}`, { method, headers: { authorization: auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
         const json = r.headers.get('content-type')?.includes('json')
         const data: any = json ? await r.json() : await r.text()
         if (!r.ok) throw new ApiError(r.status, data?.error ?? `Ошибка приложения ${r.status}`)

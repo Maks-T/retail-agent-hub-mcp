@@ -42,7 +42,9 @@ test('агент проходит весь путь через MCP', { skip: !di
   const v = await connect('agent-vitaly')
   const m = await connect('agent-maxim')
   const names = (await v.listTools()).tools.map((x) => x.name)
-  assert.equal(names.length, 42)
+  assert.equal(names.length, 51)
+  // все прежние инструменты на месте
+  for (const x of ['get_guide', 'list_screens', 'get_screen', 'get_ui_kit', 'propose_spec', 'create_screen', 'add_note', 'get_piece', 'put_piece', 'edit_piece', 'build_prototype', 'publish_prototype', 'get_process', 'get_plan', 'update_plan', 'get_links', 'update_links', 'get_flow', 'list_issues', 'report_issue', 'update_issue', 'get_mentions', 'start_topic', 'get_topics', 'get_upload_link', 'export_spec', 'set_dev_status']) assert.ok(names.includes(x), x)
   assert.ok(!names.some((n) => /vote|accept|agree/.test(n)))
 
   assert.match((await run(v, 'get_guide')).v, /propose_spec/)
@@ -78,7 +80,7 @@ test('агент проходит весь путь через MCP', { skip: !di
   assert.ok(stale.error && /заново/.test(stale.v))
   assert.equal((await run(m, 'export_spec', { format: 'json' })).v.screens.length, 0)
   assert.ok((await run(m, 'set_dev_status', { id: '1', status: 'doing' })).error)
-  for (const u of ['vitaly', 'andrey', 'maxim']) app.core.vote(app.core.users.get(u), p.v.edition_id, 'yes')
+  app.core.vote(app.core.users.get('vitaly'), p.v.edition_id, 'yes'); app.core.vote(app.core.users.get('maxim'), p.v.edition_id, 'yes')
   assert.match((await run(m, 'export_spec', { format: 'md' })).v, /Удержание не меняет кассу/)
   assert.match((await run(m, 'export_spec', { format: 'zip' })).v.url, /^http:\/\/plan\.test\/api\/export\?format=zip/)
   assert.equal((await run(m, 'set_dev_status', { id: '1', status: 'doing' })).error, false)

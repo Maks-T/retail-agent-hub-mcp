@@ -42,7 +42,7 @@ after(async () => {
 test('новые кусочки: вместе с ТЗ, общие только у агента Максима', { skip }, async () => {
   const kitN = (await run(m, 'get_piece', { id: 'ui-kit' })).v.latest_n
   assert.equal((await run(m, 'put_piece', { id: 'ui-kit', base_n: kitN, files: kit.piece('ui-kit') })).error, false)
-  assert.match((await run(v, 'put_piece', { id: 'data', base_n: 0, files: kit.piece('data') })).text, /агент Максима/)
+  assert.match((await run(v, 'put_piece', { id: 'data', base_n: 0, files: kit.piece('data') })).text, /Общие кусочки app и data меняют архитектор, менеджер/)
   for (const id of ['data', 'app']) assert.equal((await run(m, 'put_piece', { id, base_n: 0, files: kit.piece(id) })).error, false)
   for (const id of ['32', '34', '129']) {
     const r = await run(v, 'put_piece', { id, base_n: (await run(v, 'get_piece', { id })).v.latest_n, files: kit.piece(id), spec: { goal: `Цель ${id}` }, why: 'Первый кусочек' })
@@ -138,5 +138,6 @@ test('блок: часы и проверка сдвига', { skip }, async () =
 
 test('описания инструментов не разрослись', { skip }, async () => {
   const size = JSON.stringify((await v.listTools()).tools).length
-  assert.ok(size < 52_000, String(size))
+  // было 52 000 на 42 инструмента, стало на десять больше
+  assert.ok(size < 58_000, String(size))
 })

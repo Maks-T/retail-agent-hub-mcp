@@ -1,6 +1,6 @@
 {
   "name": "retail-agent-hub-mcp",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "MCP для платформы ТЗ: передаёт запросы агентов в приложение",
   "type": "module",
